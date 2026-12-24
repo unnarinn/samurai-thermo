@@ -19,6 +19,7 @@ Building needs JDK 21 and the Android SDK. Run the tests with `./gradlew :app:te
 - With a target set, the app keeps listening while it is closed and the screen is off.
 - Close the official Ninja app first (force stop it). While that app is connected to the thermometer, the thermometer doesn't broadcast, so nothing else can hear it.
 - Stopping the alarm at the target ends the cook. Once the meat reading falls 2° below the target, or the signal goes, the target clears itself. If you only moved the probe, set the target again.
+- To stop before the target is reached, tap End cook in the notification or in the signal lost message. It clears the target, and with the app closed it stops listening. The readings stay saved.
 - On a Samsung phone, add Samurai Thermo to Settings > Battery > Background usage limits > Never sleeping apps.
 
 Debug builds accept made-up readings, for trying things without a thermometer:

@@ -54,7 +54,9 @@ class MonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!allowed(this)) { stopSelf(); return START_NOT_STICKY }
+        val end = intent?.action == END_COOK
         if (intent?.action == STOP_ALARM) cook.stopAlarm()
+        if (end) cook.setGoal(null)
         if (!running) {
             createChannels()
             try {
@@ -67,6 +69,7 @@ class MonitorService : Service() {
             notifications.cancel(ALARM_ID)   // left over if the app was killed while ringing
             scope.launch { while (true) { step(); delay(1000) } }
         } else step()
+        if (end && !visible) { stopSelf(); return START_NOT_STICKY }
         return START_STICKY
     }
 
@@ -162,7 +165,7 @@ class MonitorService : Service() {
     }
 
     private fun notify(s: CookState) {
-        val text = title(s) + detail(s)
+        val text = title(s) + detail(s) + canEnd(s)
         if (text != shown) {
             shown = text
             notifications.notify(MONITOR_ID, monitorNotification(s))
@@ -200,6 +203,11 @@ class MonitorService : Service() {
     private fun open(): PendingIntent = PendingIntent.getActivity(
         this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
 
+    private fun action(action: String): PendingIntent =
+        PendingIntent.getService(this, 1, Intent(this, MonitorService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
+
+    private fun Notification.Builder.button(text: String, intent: PendingIntent) = addAction(Notification.Action.Builder(null, text, intent).build())
+
     private fun monitorNotification(s: CookState): Notification = Notification.Builder(this, MONITOR)
         .setSmallIcon(R.drawable.ic_dial)
         .setContentTitle(title(s)).setContentText(detail(s))
@@ -207,18 +215,19 @@ class MonitorService : Service() {
         .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
         .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         .setCategory(Notification.CATEGORY_STATUS)
+        .apply { if (canEnd(s)) button("End cook", action(END_COOK)) }
         .build()
 
     private fun alarmNotification(title: String, s: CookState): Notification {
-        val stop = PendingIntent.getService(
-            this, 1, Intent(this, MonitorService::class.java).setAction(STOP_ALARM), PendingIntent.FLAG_IMMUTABLE)
+        val stop = action(STOP_ALARM)
         return Notification.Builder(this, ALARM)
             .setSmallIcon(R.drawable.ic_dial)
             .setContentTitle(title).setContentText("Meat ${degrees(s.latest?.meat ?: 0.0)}° · ${detail(s)}")
             .setContentIntent(open()).setFullScreenIntent(open(), true)
             .setOngoing(true).setOnlyAlertOnce(true).setDeleteIntent(stop)   // swiping it away stops the alarm
             .setCategory(Notification.CATEGORY_ALARM)
-            .addAction(Notification.Action.Builder(null, "Stop alarm", stop).build())
+            .button("Stop alarm", stop)
+            .apply { if (canEnd(s)) button("End cook", action(END_COOK)) }
             .build()
     }
 
@@ -230,6 +239,7 @@ class MonitorService : Service() {
 
     companion object {
         private const val STOP_ALARM = "dev.samurai.thermo.STOP_ALARM"
+        private const val END_COOK = "dev.samurai.thermo.END_COOK"
         private const val MONITOR = "monitor"
         private const val ALARM = "alarm"
         private const val MONITOR_ID = 1
@@ -251,6 +261,9 @@ class MonitorService : Service() {
 
 /** There is a target that hasn't been reached and stopped yet. */
 private fun cooking(s: CookState) = s.goal != null && !s.alarm.finished
+
+/** At the target, stopping the alarm already ends the cook. */
+private fun canEnd(s: CookState) = cooking(s) && !s.alarm.reached
 
 /** With the app closed, listening goes on for a live cook with a target. */
 internal fun needed(s: CookState) = s.alarm.ringing || (cooking(s) && !s.alarm.stale)

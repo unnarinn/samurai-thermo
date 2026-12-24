@@ -128,6 +128,18 @@ class CookTest {
         now += 21_000; c.onRadio(Radio.On) { true }; assertEquals(Radio.Taken, c.state.value.radio)
     }
 
+    @Test fun endingACookStopsTheAlarmAndTheListeningButKeepsTheReadings() {
+        val c = cook(); c.setGoal(60.0); now += 40_000; c.hear(44.0); c.hear(45.0, 1)
+        now += 61_000; c.tick()
+        assertTrue(c.state.value.alarm.ringing); assertTrue(needed(c.state.value))
+        c.setGoal(null); c.tick()       // what End cook does
+        val s = c.state.value
+        assertFalse(s.alarm.ringing); assertFalse(needed(s)); assertEquals(60_000L, patience(s)); assertEquals(2, s.points.size)
+        now += 3_600_000; c.tick(); assertFalse(c.state.value.alarm.ringing)
+        c.hear(46.0); c.setGoal(60.0)   // tapped by mistake: the same cook goes on
+        assertEquals(3, c.state.value.points.size); assertTrue(needed(c.state.value))
+    }
+
     @Test fun aNewDayIsANewCook() {
         val c = cook(); c.hear(40.0); c.hear(41.0, 7 * 60)
         assertEquals(1, c.state.value.points.size)

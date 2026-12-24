@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -45,6 +46,7 @@ class MainActivity : ComponentActivity() {
     }
     private val enableBluetooth = registerForActivityResult(StartActivityForResult()) { listen() }
     private var openSettingsIfRefused = false
+    private var stoppedAt = 0L
     private var canNotify by mutableStateOf(true)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,7 +58,11 @@ class MainActivity : ComponentActivity() {
         val notifications = getSystemService(NotificationManager::class.java)
         val actions = Actions(
             setGoal = { cook.setGoal(it) },
-            stopAlarm = { cook.stopAlarm(); if (MonitorService.allowed(this)) MonitorService.start(this) },
+            stopAlarm = { stoppedAt = SystemClock.elapsedRealtime(); cook.stopAlarm(); if (MonitorService.allowed(this)) MonitorService.start(this) },
+            endCook = {
+                // This button moves to where Stop alarm was, so a double tap there must not end the cook.
+                if (SystemClock.elapsedRealtime() - stoppedAt > 1000) { cook.setGoal(null); if (MonitorService.allowed(this)) MonitorService.start(this) }
+            },
             allow = { openSettingsIfRefused = !mayAskAgain(); ask() },
             turnOnBluetooth = { enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) },
             openNinja = { openSettings("com.sharkninja.ninja.connected.kitchen") },

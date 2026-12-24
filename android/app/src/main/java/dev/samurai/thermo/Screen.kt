@@ -103,6 +103,7 @@ import kotlinx.coroutines.delay
 class Actions(
     val setGoal: (Double?) -> Unit = {},
     val stopAlarm: () -> Unit = {},
+    val endCook: () -> Unit = {},
     val allow: () -> Unit = {},
     val turnOnBluetooth: () -> Unit = {},
     val openNinja: () -> Unit = {},
@@ -171,13 +172,16 @@ fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) 
 @Composable
 private fun Status(s: CookState, actions: Actions) {
     val last = s.latest
+    val focus = LocalFocusManager.current
+    val endCook = { focus.clearFocus(); actions.endCook() }     // a half typed target must not come back after it
     when {
         s.radio == Radio.NoPermission -> Notice(
             "Samurai Thermo needs permission to find nearby devices, so it can hear the thermometer.", last != null, "Allow", actions.allow)
         s.radio == Radio.Off -> Notice("Bluetooth is off.", last != null, "Turn on", actions.turnOnBluetooth)
         s.radio == Radio.Failed -> Notice("Bluetooth isn't responding. Try turning it off and on again.", last != null)
         s.radio == Radio.NoProbe -> Notice(
-            "The base lost the probe${last?.let { ", last seen ${ago(s.now - it.time)}" } ?: ""}. Move the base closer to the oven.", last != null)
+            "The base lost the probe${last?.let { ", last seen ${ago(s.now - it.time)}" } ?: ""}. Move the base closer to the oven.", last != null,
+            "End cook".takeIf { s.goal != null && s.alarm.stale }, endCook)
         s.radio == Radio.Linking -> Words("The base is connecting to the probe")
         s.radio == Radio.Taken -> Notice(
             "The Ninja app is connected to the thermometer, so Samurai Thermo can't hear it. Force stop the Ninja app.", last != null, "Open", actions.openNinja)
@@ -189,7 +193,8 @@ private fun Status(s: CookState, actions: Actions) {
                 if (r.detail.isNotEmpty()) Words(r.detail)
             }
         }
-        last != null && s.goal != null -> Notice("Signal lost, last seen ${ago(s.now - last.time)}. Move your phone closer to the thermometer's base.", true)
+        last != null && s.goal != null -> Notice(
+            "Signal lost, last seen ${ago(s.now - last.time)}. Move your phone closer to the base.", true, "End cook", endCook)
         last != null -> Notice("No signal, last seen ${ago(s.now - last.time)}.", false)
         else -> Words("Take the probe out of its holder, keep the base near your phone and close the Ninja app.", Modifier.widthIn(max = 300.dp))
     }
