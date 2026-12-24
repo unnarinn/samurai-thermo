@@ -20,13 +20,24 @@ class BroadcastTest {
 
     @Test fun belowZeroFahrenheit() = assertEquals(-18.3 to -17.8, temps("06640101665544332211f6ff0000"))
 
-    /** Captured when the base lost the probe, and while it was finding it again. */
+    /** Captured when the base lost the probe, while it was finding it again, and when it woke up. */
     @Test fun noValueIsNotATemperature() {
-        for (s in listOf("06640001665544332211ffffffff", "06640101665544332211ffffffff", "06640101665544332211ac01ffff")) {
+        for (s in listOf("06640001665544332211ffffffff", "06640101665544332211ffffffff", "06640101665544332211ac01ffff", "06640001000000000000ffffffff")) {
             assertNull(temps(s)); assertTrue(Broadcast.noProbe(hex(s)))
         }
         assertFalse(Broadcast.noProbe(hex("06640101665544332211ac01ec03")))
         assertFalse(Broadcast.noProbe(hex("ffff")))
+    }
+
+    @Test fun wakingUp() {
+        assertTrue(Broadcast.waking(hex("06640001000000000000ffffffff")))
+        assertFalse(Broadcast.waking(hex("06640001665544332211ffffffff")))
+    }
+
+    /** The probe broadcasts for a moment too, when it leaves its case. That says nothing about the base. */
+    @Test fun theProbesOwnPacketIsIgnored() {
+        val s = "0f0000000000000000665544332211ffffffff"
+        assertNull(temps(s)); assertFalse(Broadcast.noProbe(hex(s)))
     }
 
     @Test fun rejectsJunk() {

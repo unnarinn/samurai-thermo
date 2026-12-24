@@ -14,7 +14,7 @@ The thermometer broadcasts its readings over Bluetooth, unencrypted, about four 
 Building needs JDK 21 and the Android SDK. Run the tests with `./gradlew :app:testDebugUnitTest`.
 
 - Set a target by tapping the ring, dragging the marker, using − and +, or typing it. A target is all the alarm needs.
-- The alarm rings when the meat reaches the target, and when the signal is lost for a minute during a cook.
+- The alarm rings when the meat reaches the target, and when the signal is lost for a minute during a cook. It says whether the base lost the probe or your phone lost the base.
 - Any volume button stops the alarm, in any app and with the screen off. The power button doesn't.
 - With a target set, the app keeps listening while it is closed and the screen is off.
 - Close the official Ninja app first (force stop it). While that app is connected to the thermometer, the thermometer doesn't broadcast, so nothing else can hear it.
@@ -39,12 +39,14 @@ Manufacturer data for company `0x0C4F`, 14 bytes:
 
 | Bytes | Meaning |
 |---|---|
-| 0–3 | `06 64 01 01`. Byte 2 is 0 when the base can't reach the probe. The rest is not confirmed (byte 1 may be the battery level) |
-| 4–9 | Bluetooth address, reversed |
+| 0–3 | `06 64 01 01`. Byte 2 is 0 when the base has no link to the probe. The rest never changes. Byte 1 looks like a battery level, but [it is 100 on a nearly empty thermometer too](https://github.com/nanogennari/fun/blob/HEAD/PROTOCOL.md) |
+| 4–9 | The probe's Bluetooth address, reversed. Zeros for a few seconds after the probe leaves its case |
 | 10–11 | Meat, tenths of °F, little-endian |
 | 12–13 | Ambient, tenths of °F, little-endian |
 
 `FF FF` instead of a temperature means there is no value.
+
+With the probe in its case, the base stops broadcasting. Neither the base nor the probe reports a battery level, in the broadcast or as a standard Bluetooth service.
 
 ## The forecast
 

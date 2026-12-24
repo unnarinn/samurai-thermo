@@ -115,7 +115,7 @@ private fun tempAt(p: Offset, past: Float = 0f): Int? {
 fun Dial(s: CookState, onGoal: (Double) -> Unit, steady: Boolean, modifier: Modifier = Modifier, target: @Composable () -> Unit) {
     val live = !s.alarm.stale
     val meat = s.latest?.meat?.toFloat()
-    val searching = s.latest == null && s.radio == Radio.On
+    val searching = s.latest == null && (s.radio == Radio.On || s.radio == Radio.Linking)
 
     val shown = remember { Animatable(0f) }          // the ring fills up to the reading
     val run = remember { Animatable(1f) }            // a light runs round once when the meat gets warmer
@@ -232,9 +232,10 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, steady: Boolean, modifier: Modi
                 )
                 Words(
                     when {
-                        searching -> "Looking for the thermometer"
                         s.alarm.ringing && s.alarm.reached -> "Target reached"
-                        meat == null || !live -> "No signal"
+                        !live && s.radio == Radio.Linking -> "Connecting"
+                        searching -> "Looking for the thermometer"
+                        meat == null || !live -> if (s.radio == Radio.NoProbe) "Probe lost" else "No signal"
                         s.goal == null -> "Tap the ring to set a target"
                         s.alarm.done -> "Target reached"
                         else -> "${degrees(s.goal - meat)}° to go"

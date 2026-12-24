@@ -176,7 +176,9 @@ private fun Status(s: CookState, actions: Actions) {
             "Samurai Thermo needs permission to find nearby devices, so it can hear the thermometer.", last != null, "Allow", actions.allow)
         s.radio == Radio.Off -> Notice("Bluetooth is off.", last != null, "Turn on", actions.turnOnBluetooth)
         s.radio == Radio.Failed -> Notice("Bluetooth isn't responding. Try turning it off and on again.", last != null)
-        s.radio == Radio.NoProbe -> Notice("The base can't reach the probe. Move the base closer to the oven.", last != null)
+        s.radio == Radio.NoProbe -> Notice(
+            "The base lost the probe${last?.let { ", last seen ${ago(s.now - it.time)}" } ?: ""}. Move the base closer to the oven.", last != null)
+        s.radio == Radio.Linking -> Words("The base is connecting to the probe")
         s.radio == Radio.Taken -> Notice(
             "The Ninja app is connected to the thermometer, so Samurai Thermo can't hear it. Force stop the Ninja app.", last != null, "Open", actions.openNinja)
         !s.alarm.stale && s.goal == null -> Words("Set a target temperature to see estimates")

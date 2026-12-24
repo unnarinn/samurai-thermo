@@ -3,9 +3,8 @@
 Only listens to the Bluetooth broadcast. It never connects to the thermometer.
 
 Broadcast manufacturer data (company 0x0C4F), 14 bytes:
-  0-3    06 64 01 01   byte 2 is 0 when the base can't reach the probe; the rest is
-                       not confirmed (byte 1 may be battery %)
-  4-9    probe Bluetooth address, reversed
+  0-3    06 64 01 01   byte 2 is 0 when the base has no link to the probe; the rest never changes
+  4-9    probe Bluetooth address, reversed. Zeros for a few seconds after the base wakes up
   10-11  meat temperature, tenths of a degree F, little-endian
   12-13  ambient temperature, same format
                        FF FF means there is no value
@@ -24,6 +23,7 @@ lock = threading.Lock()
 history = []   # [time, meat C, ambient C]
 latest = None  # {"t", "meat", "ambient", "rssi", "raw"}
 no_probe_at = 0  # when the base last said it has no values from the probe
+waking_at = 0    # ... because it just woke up and doesn't know its probe yet
 
 
 def to_c(raw):
@@ -41,13 +41,16 @@ def decode(data):
 
 
 def on_advert(device, adv):
-    global latest, no_probe_at
+    global latest, no_probe_at, waking_at
     if adv.rssi <= -127:   # Windows repeats the last packet when a device goes silent
         return
     data = adv.manufacturer_data.get(COMPANY)
     temps = decode(data) if data else None
-    if data and not temps:
-        no_probe_at = time.time()
+    if data and len(data) == 14 and not temps:
+        if any(data[4:10]):
+            no_probe_at = time.time()
+        else:
+            waking_at = time.time()
     if temps:
         with lock:
             latest = {"t": time.time(), "meat": temps[0], "ambient": temps[1],
@@ -92,7 +95,8 @@ class Web(BaseHTTPRequestHandler):
         if url.path == "/api":
             since = float(parse_qs(url.query).get("since", ["0"])[0])
             with lock:
-                body = {"now": time.time(), "latest": latest, "no_probe": time.time() - no_probe_at < 10, "history": [h for h in history if h[0] > since]}
+                body = {"now": time.time(), "latest": latest, "no_probe": time.time() - no_probe_at < 10,
+                        "waking": time.time() - waking_at < 10, "history": [h for h in history if h[0] > since]}
             return self.reply(json.dumps(body).encode(), "application/json")
         self.send_error(404)
 

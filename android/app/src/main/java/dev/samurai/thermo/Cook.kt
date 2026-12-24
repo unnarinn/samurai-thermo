@@ -17,9 +17,10 @@ import kotlinx.coroutines.withContext
 
 /**
  * Taken: another app is connected to the thermometer, which silences its broadcast.
- * NoProbe: the base is heard, but it can't reach the probe.
+ * NoProbe: the base is heard, but it lost the probe.
+ * Linking: the base just woke up or was just heard again, and is getting hold of the probe.
  */
-enum class Radio { NoPermission, Off, On, Failed, Taken, NoProbe }
+enum class Radio { NoPermission, Off, On, Failed, Taken, NoProbe, Linking }
 
 /** What the forecast has to say, ready to show. */
 data class Ready(val label: String, val value: String, val detail: String, val ahead: Ahead? = null)
@@ -60,6 +61,9 @@ class Cook(
     private var latest = points.lastOrNull()
     private var pieceStart = 0L     // when the current piece of meat went in, if it replaced a warmer one
     private var radio = Radio.On
+    private var heardAt = 0L        // the base's last packet, with or without a reading
+    private var noProbe = false     // that one had none
+    private var linkBy = 0L         // until then the base may still be getting hold of the probe
     private var ready: Ready? = null
     private var forecastJob: Job? = null
     private var forecastAt = 0L
@@ -78,9 +82,19 @@ class Cook(
         publish()
     }
 
+    /** A packet from the base. */
+    fun onBroadcast(data: ByteArray) {
+        val now = clock()
+        Broadcast.decode(data, now)?.let { return onReading(it) }
+        if (!Broadcast.noProbe(data)) return
+        if (now - heardAt > HEARD || (linkBy == 0L && Broadcast.waking(data))) linkBy = now + LINKING
+        heardAt = now; noProbe = true
+    }
+
     fun onReading(r: Reading) {
         val first = latest == null
         latest = r
+        heardAt = clock(); noProbe = false; linkBy = 0
         if (points.isNotEmpty() && CookFiles.isNewCook(points, r)) forgetCook()
         if (points.isEmpty() || r.time - points.last().time >= SAVE_EVERY) {
             points = points + r
@@ -101,7 +115,18 @@ class Cook(
         return false
     }
 
-    fun onRadio(value: Radio) { if (radio != value) { radio = value; publish() } }
+    /** [value] is what the phone knows. If the base is heard without readings, what the base says explains it better. */
+    fun onRadio(value: Radio, taken: () -> Boolean = { false }) {
+        val now = clock()
+        val quiet = latest.let { it == null || now - it.time > 10_000 }
+        val why = when {
+            value != Radio.On || !quiet -> value
+            noProbe && now - heardAt <= HEARD -> if (now < linkBy) Radio.Linking else Radio.NoProbe
+            taken() -> Radio.Taken
+            else -> value
+        }
+        if (radio != why) { radio = why; publish() }
+    }
 
     fun setGoal(value: Double?) {
         val before = alarm.saved.goal
@@ -161,6 +186,8 @@ class Cook(
         const val SAVE_EVERY = 5_000L
         const val FORECAST_EVERY = 30_000L
         const val RESTART_GRACE = 30_000L
+        const val HEARD = 20_000L       // without a packet for this long, the base itself is gone
+        const val LINKING = 30_000L     // it was seen to take up to 20 s
         private var instance: Cook? = null
 
         fun get(context: Context): Cook = instance ?: run {

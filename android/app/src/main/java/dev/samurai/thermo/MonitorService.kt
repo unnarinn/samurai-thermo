@@ -43,7 +43,6 @@ class MonitorService : Service() {
     private var scanStarted = 0L
     private var failed = false
     private var radio = Radio.On
-    private var noProbeAt = Long.MIN_VALUE / 2
     private var wokenAt = 0L
     private var neededAt = SystemClock.elapsedRealtime()
     private var shown = ""
@@ -74,13 +73,7 @@ class MonitorService : Service() {
     private fun step() {
         val now = SystemClock.elapsedRealtime()
         keepScanning(now)
-        val quiet = cook.state.value.latest.let { it == null || AppClock.now() - it.time > 10_000 }
-        cook.onRadio(when {
-            radio != Radio.On || !quiet -> radio
-            now - noProbeAt < 10_000 -> Radio.NoProbe
-            taken() -> Radio.Taken
-            else -> radio
-        })
+        cook.onRadio(radio, ::taken)
         cook.tick()
         val s = cook.state.value
         sound.set(s.alarm.ringing)
@@ -139,9 +132,7 @@ class MonitorService : Service() {
     private val callback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             if (failed) { failed = false; radio = Radio.On }
-            val data = result.scanRecord?.getManufacturerSpecificData(Broadcast.COMPANY) ?: return
-            if (Broadcast.noProbe(data)) noProbeAt = SystemClock.elapsedRealtime()
-            Broadcast.decode(data, AppClock.now())?.let(cook::onReading)
+            result.scanRecord?.getManufacturerSpecificData(Broadcast.COMPANY)?.let(cook::onBroadcast)
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -176,15 +167,24 @@ class MonitorService : Service() {
             shown = text
             notifications.notify(MONITOR_ID, monitorNotification(s))
         }
-        val alarm = if (!s.alarm.ringing) "" else if (s.alarm.reached) "Target reached" else "Thermometer signal lost"
+        val alarm = when {
+            !s.alarm.ringing -> ""
+            s.alarm.reached -> "Target reached"
+            s.radio == Radio.NoProbe -> "The base lost the probe"
+            s.radio == Radio.Linking && shownAlarm.isNotEmpty() -> shownAlarm    // it may be over in a moment
+            else -> "Thermometer signal lost"
+        }
         // With the app open, its own Stop button is enough. The notification follows if it is closed.
-        if (alarm != shownAlarm && (alarm.isEmpty() || !visible)) {
+        // One that is already there keeps up with the reason, which can change.
+        if (alarm != shownAlarm && (alarm.isEmpty() || shownAlarm.isNotEmpty() || !visible)) {
             shownAlarm = alarm
             if (alarm.isEmpty()) notifications.cancel(ALARM_ID) else notifications.notify(ALARM_ID, alarmNotification(alarm, s))
         }
     }
 
     private fun title(s: CookState) = when {
+        s.alarm.stale && s.radio == Radio.Linking -> "Connecting to the probe"
+        s.alarm.stale && s.radio == Radio.NoProbe -> "The base lost the probe" + (s.latest?.let { ", last seen ${ago(s.now - it.time)}" } ?: "")
         s.latest == null -> "Looking for the thermometer"
         s.alarm.stale -> "No signal, last seen ${ago(s.now - s.latest.time)}"
         s.alarm.done -> "Target reached: ${degrees(s.latest.meat)}°"

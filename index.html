@@ -283,7 +283,7 @@ $("ring").addEventListener("pointermove", e => { if (dragging) dragTarget(e); })
 ["pointerup", "pointercancel"].forEach(n => $("ring").addEventListener(n, () => { dragging = false; $("knob").classList.remove("drag"); }));
 
 // A target is all the alarm needs. It rings at the target, or if a live signal is lost.
-let seen = false, reached = false, cooked = false, wasStale = null, goalBefore = null, noProbe = false, stoppedAt = null, stoppedLost = false, quietUntil = 0, ringing = false, greeted = false;
+let seen = false, reached = false, cooked = false, wasStale = null, goalBefore = null, noProbe = false, waking = false, stoppedAt = null, stoppedLost = false, quietUntil = 0, ringing = false, greeted = false;
 
 function targetChanged() {
   // Setting a target long after the signal went must not ring: there is nothing to lose.
@@ -359,8 +359,9 @@ function check(serverDown = down) {
   b.hidden = !(stale || done);
   b.classList.toggle("good", done);
   b.classList.toggle("calm", !last);
-  b.textContent = !last ? (serverDown ? "The recorder is not running." : noProbe ? "The base can't reach the probe. Move the base closer to the oven." : "Take the probe out of its holder and keep the base near this computer.")
+  b.textContent = !last ? (serverDown ? "The recorder is not running." : waking ? "The base is connecting to the probe." : noProbe ? "The base can't reach the probe. Move the base closer to the oven." : "Take the probe out of its holder and keep the base near this computer.")
     : serverDown ? "⚠ The recorder is not running, so these numbers are old."
+    : stale && waking ? "The base is connecting to the probe. Until then these numbers are old."
     : stale && noProbe ? "⚠ The base can't reach the probe, so these numbers are old. Move the base closer to the oven."
     : stale ? "⚠ No signal from the thermometer, so these numbers are old."
     : done ? `✓ Target reached: the meat is at ${last.meat.toFixed(1)} °C.` : "";
@@ -383,7 +384,7 @@ function gauge(goal, done, stale) {
     $("knob").classList.toggle("drag", dragging);
     $("knob").style.transform = `translate(${x}px, ${y}px)`;
   }
-  $("togo").textContent = !last ? "Looking for the thermometer" : ringing && reached ? "Target reached" : stale ? "No signal" : goal === null ? "Tap the ring to set a target"
+  $("togo").textContent = !last ? "Looking for the thermometer" : ringing && reached ? "Target reached" : stale ? (waking ? "Connecting" : noProbe ? "Probe lost" : "No signal") : goal === null ? "Tap the ring to set a target"
     : done ? "Target reached" : `${(goal - meat).toFixed(1)}° to go`;
   // Measured change over the last 10 minutes, shown once there are 5 minutes to measure.
   const end = points[points.length - 1], from = end && points.find(p => p[0] >= end[0] - 600);
@@ -426,7 +427,7 @@ async function poll() {
     const since = points.length ? points[points.length - 1][0] : 0;
     const r = await (await fetch("/api?since=" + since)).json();
     offset = r.now - Date.now() / 1000;
-    last = r.latest || last; noProbe = r.no_probe;
+    last = r.latest || last; noProbe = r.no_probe; waking = r.waking;
     points.push(...r.history);
     for (let i = points.length - 1; i > 0; i--)
       if (points[i][0] - points[i - 1][0] > NEW_COOK_GAP) {

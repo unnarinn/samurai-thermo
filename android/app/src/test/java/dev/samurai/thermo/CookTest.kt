@@ -68,6 +68,66 @@ class CookTest {
         assertTrue(c.state.value.alarm.ringing)
     }
 
+    private val reading = "06640101665544332211ac01ec03"
+    private val lost = "06640001665544332211ffffffff"
+    private val waking = "06640001000000000000ffffffff"
+    private val linked = "06640101665544332211ffffffff"     // but no reading yet
+
+    /** The same packet every second, and what the app makes of the last one. */
+    private fun Cook.packets(hex: String, seconds: Int): Radio {
+        repeat(seconds) {
+            now += 1000
+            onBroadcast(hex.chunked(2).map { it.toInt(16).toByte() }.toByteArray()); onRadio(Radio.On); tick()
+        }
+        return state.value.radio
+    }
+    private fun Cook.nothing(seconds: Int): Radio { repeat(seconds) { now += 1000; onRadio(Radio.On); tick() }; return state.value.radio }
+
+    @Test fun tellsALostProbeFromALostBase() {
+        val c = cook(); c.setGoal(60.0); now += 40_000
+        assertEquals(Radio.On, c.packets(reading, 5))
+        assertEquals(Radio.On, c.packets(lost, 9))          // a short gap is nothing
+        assertEquals(Radio.NoProbe, c.packets(lost, 5))
+        c.packets(lost, 60); assertTrue(c.state.value.alarm.ringing)
+        assertEquals(Radio.On, c.nothing(21))               // now the base is gone too
+        c.packets(reading, 1); assertFalse(c.state.value.alarm.ringing)
+    }
+
+    @Test fun aLostProbeStaysLostUntilThereIsAReading() {
+        val c = cook(); c.packets(reading, 5); c.packets(lost, 40)
+        assertEquals(Radio.NoProbe, c.packets(linked, 1)); assertEquals(Radio.On, c.packets(reading, 1))
+    }
+
+    @Test fun takingTheProbeOutOfItsCaseIsNotALostProbe() {
+        val c = cook()
+        assertEquals(Radio.Linking, c.packets(waking, 8)); assertEquals(Radio.Linking, c.packets(linked, 1))
+        assertEquals(Radio.On, c.packets(reading, 5))
+        c.nothing(12)       // back in for a moment only
+        assertEquals(Radio.Linking, c.packets(waking, 8)); assertEquals(Radio.On, c.packets(reading, 1))
+        c.nothing(3600)
+        assertEquals(Radio.Linking, c.packets(waking, 8)); assertEquals(Radio.On, c.packets(reading, 1))
+    }
+
+    /** Recorded with the probe in the meat: after minutes without a sound the base took 20 s to find it. */
+    @Test fun aBaseThatIsBackGetsTimeToFindTheProbe() {
+        val c = cook(); c.packets(reading, 5); c.nothing(470)
+        assertEquals(Radio.Linking, c.packets(lost, 20)); assertEquals(Radio.On, c.packets(reading, 1))
+    }
+
+    @Test fun connectingDoesNotGoOnForever() {
+        for (s in listOf(waking, linked, lost)) {
+            val c = cook(); c.nothing(60)
+            assertEquals(Radio.Linking, c.packets(s, 29)); assertEquals(Radio.NoProbe, c.packets(s, 3))
+        }
+    }
+
+    @Test fun whatThePhoneKnowsComesFirst() {
+        val c = cook(); c.packets(lost, 40)
+        c.onRadio(Radio.Off); assertEquals(Radio.Off, c.state.value.radio)
+        c.onRadio(Radio.On) { true }; assertEquals(Radio.NoProbe, c.state.value.radio)
+        now += 21_000; c.onRadio(Radio.On) { true }; assertEquals(Radio.Taken, c.state.value.radio)
+    }
+
     @Test fun aNewDayIsANewCook() {
         val c = cook(); c.hear(40.0); c.hear(41.0, 7 * 60)
         assertEquals(1, c.state.value.points.size)
