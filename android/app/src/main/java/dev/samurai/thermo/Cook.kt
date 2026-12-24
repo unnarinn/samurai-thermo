@@ -30,7 +30,6 @@ data class CookState(
     val points: List<Reading> = emptyList(),
     val latest: Reading? = null,
     val goal: Double? = null,
-    val startMeat: Double? = null,
     val alarm: Alarm.Status = Alarm.Status(),
     val perHour: Int? = null,
     val ready: Ready? = null,
@@ -134,7 +133,7 @@ class Cook(
         val piece = piece()
         _state.value = CookState(
             now = now, radio = radio, points = points, latest = latest, goal = alarm.saved.goal, alarm = status,
-            startMeat = piece.firstOrNull()?.meat, perHour = perHour(piece),
+            perHour = perHour(piece),
             ready = ready.takeIf { alarm.saved.goal != null && !status.stale && !status.done && !status.finished },
         )
     }

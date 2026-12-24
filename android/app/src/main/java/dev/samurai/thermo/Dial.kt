@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -32,9 +33,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -48,7 +53,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -58,22 +62,41 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.floor
-import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// Drawn on a 380 x 350 grid: 0 to 100 °C over 270 degrees, one tick per degree.
+// Drawn on a 380 x 350 grid: 0 to 100 °C over 270 degrees.
 private const val WIDTH = 380f
 private const val HEIGHT = 350f
 
 /** Width to height, with the target below the ring. */
 const val DIAL_SHAPE = WIDTH / 372f
 private val CENTER = Offset(190f, 190f)
+private const val RADIUS = 146f
+private const val THICK = 18f
+private const val LIGHT = 30f
 
 private fun at(temp: Float, radius: Float): Offset {
     val a = (135 + temp * 2.7f) * PI.toFloat() / 180
     return CENTER + Offset(cos(a), sin(a)) * radius
+}
+
+private fun DrawScope.ring(color: Color, from: Float, to: Float) = drawArc(
+    color, 135 + from * 2.7f, maxOf(to - from, .01f) * 2.7f, false,
+    CENTER - Offset(RADIUS, RADIUS), Size(2 * RADIUS, 2 * RADIUS), style = Stroke(THICK, cap = StrokeCap.Round))
+
+/** A soft patch of light on the ring, up to [head]. It fades out both ways. */
+private fun DrawScope.light(color: Color, head: Float, limit: Float) {
+    val tail = head - LIGHT; val from = maxOf(0f, tail); val to = minOf(limit, head)
+    if (from >= to) return
+    val clear = color.copy(alpha = 0f)
+    fun stop(share: Float) = .25f + LIGHT * share * 2.7f / 360
+    rotate(135 + tail * 2.7f - 90, CENTER) {     // a quarter turn off, so the gradient's seam isn't on the light
+        drawArc(
+            Brush.sweepGradient(stop(0f) to clear, stop(.6f) to color, stop(1f) to clear, center = CENTER),
+            90 + (from - tail) * 2.7f, (to - from) * 2.7f, false,
+            CENTER - Offset(RADIUS, RADIUS), Size(2 * RADIUS, 2 * RADIUS), style = Stroke(THICK, cap = StrokeCap.Round))
+    }
 }
 
 /** The temperature a touch points at, or null in the gap at the bottom. */
@@ -94,7 +117,7 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, modifier: Modifier = Modifier, 
     val meat = s.latest?.meat?.toFloat()
     val searching = s.latest == null && s.radio == Radio.On
 
-    val shown = remember { Animatable(0f) }          // ticks sweep up to the reading
+    val shown = remember { Animatable(0f) }          // the ring fills up to the reading
     val run = remember { Animatable(1f) }            // a light runs round once when the meat gets warmer
     var previous by remember { mutableStateOf<Float?>(null) }
     LaunchedEffect(meat) {
@@ -109,13 +132,6 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, modifier: Modifier = Modifier, 
         0f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing)), "search") else null
 
     val lit by animateColorAsState(if (!live) Look.dim else if (s.alarm.done) Look.done else Look.meat, tween(600), "lit")
-    val nearness = if (s.goal == null || meat == null || !live) 0f else {
-        val start = s.startMeat ?: meat.toDouble()
-        (1 - (s.goal - meat) / maxOf(1.0, s.goal - start)).toFloat().coerceIn(0f, 1f)
-    }
-    val halo by animateColorAsState(
-        if (!live) Color.Transparent else if (s.alarm.done) Look.done else lerp(Look.meat, Look.ambient, nearness), tween(1000), "halo")
-
     var dragging by remember { mutableStateOf(false) }
     val knob by key(s.goal == null) {   // a new marker appears in place
         animateFloatAsState(s.goal?.toFloat() ?: 0f, if (dragging) snap() else tween(250), label = "knob")
@@ -131,7 +147,7 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, modifier: Modifier = Modifier, 
         val unit = maxWidth / WIDTH
         val density = LocalDensity.current
         fun size(n: Int) = with(density) { (unit * n).toSp() }   // text in the dial scales with the dial
-        val scaleStyle = TextStyle(color = Look.dim, fontSize = size(13))
+        val scaleStyle = Look.type.copy(color = Look.dim, fontSize = size(13))
 
         Canvas(
             Modifier.fillMaxWidth().aspectRatio(WIDTH / HEIGHT)
@@ -145,7 +161,7 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, modifier: Modifier = Modifier, 
                         val down = awaitFirstDown()
                         val p = down.position / k
                         val old = goal
-                        val fromMarker = if (old == null) 999f else (p - at(old.toFloat(), 149f)).getDistance()
+                        val fromMarker = if (old == null) 999f else (p - at(old.toFloat(), RADIUS)).getDistance()
                         if (old != null && fromMarker < 28) {
                             // Drag the marker along the ring. A finger that first moves across the ring is scrolling.
                             var across = false
@@ -185,27 +201,17 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, modifier: Modifier = Modifier, 
                 },
         ) {
             val k = size.width / WIDTH
-            drawCircle(Brush.radialGradient(listOf(halo.copy(alpha = halo.alpha * .17f), Color.Transparent), CENTER * k, 128 * k), 128 * k, CENTER * k)
             scale(k, Offset.Zero) {
-                for (t in 0..100) {
-                    val from = at(t.toFloat(), if (t % 10 == 0) 134f else 141f)
-                    val to = at(t.toFloat(), 157f)
-                    drawLine(Look.off, from, to, 3f, StrokeCap.Round)
-                    if (search != null) {
-                        // Looking for the thermometer: a soft light travels round the empty ring.
-                        val behind = ((search.value * 1.25f - t / 100f)).let { if (it < 0) 1f else it }
-                        if (behind < .25f) drawLine(Look.meat.copy(alpha = .75f * (1 - behind / .25f)), from, to, 3f, StrokeCap.Round)
-                    }
-                    if (meat != null && t <= shown.value) {
-                        val bright = if (shown.value > 0) .35f + .65f * (t / shown.value).pow(1.6f) else 1f
-                        val flash = (1 - abs(run.value * 125 - t - 6) / 12).coerceIn(0f, 1f).takeIf { run.value < 1 && live } ?: 0f
-                        if (live && t == floor(shown.value).toInt() && (s.goal == null || abs(t - knob) > 3)) drawLine(lit.copy(alpha = .22f), from, to, 9f, StrokeCap.Round)
-                        drawLine(lerp(lit, Color(0xFFD6EAFF), flash).copy(alpha = if (live) bright else bright * .45f), from, to, 3f, StrokeCap.Round)
-                    }
+                ring(Look.off, 0f, 100f)
+                if (search != null) light(Look.meat.copy(alpha = .7f), search.value * 130, 100f)
+                val filled = shown.value.coerceIn(0f, 100f)
+                if (meat != null && filled > 0) {
+                    ring(lit.copy(alpha = if (live) 1f else .45f), 0f, filled)
+                    if (live && run.value < 1) light(Color.White.copy(alpha = .22f), run.value * 130, filled)
                 }
                 if (s.goal != null) {
-                    drawCircle(Look.page, knobSize + 2, at(knob, 149f))
-                    drawCircle(if (live || meat == null) Look.goal else lerp(Look.page, Look.goal, .5f), knobSize - 2, at(knob, 149f))
+                    drawCircle(Look.page, knobSize + 1, at(knob, RADIUS))
+                    drawCircle(if (live || meat == null) Look.goal else lerp(Look.page, Look.goal, .5f), knobSize - 3, at(knob, RADIUS))
                 }
             }
             for (t in 0..100 step 20) {
@@ -219,9 +225,10 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, modifier: Modifier = Modifier, 
                 val silent = Modifier.clearAndSetSemantics {}   // the ring already reads this out
                 Words("Meat", silent, size = size(15))
                 Words(
-                    if (meat == null) "–" else "${degrees(meat.toDouble())}°", silent,
-                    size = size(76), weight = FontWeight.SemiBold,
-                    color = if (live) lerp(Color(0xFFF1EEE9), halo, .24f) else Look.dim.copy(alpha = .6f),
+                    if (meat == null) "–" else "${degrees(meat.toDouble())}°",
+                    silent.padding(start = if (meat == null) 0.dp else unit * 16),   // the degree sign shouldn't push the number off center
+                    size = size(80), weight = FontWeight.Medium, tight = true,
+                    color = if (!live) Look.old else if (s.alarm.done) lit else Look.ink,
                 )
                 Words(
                     when {

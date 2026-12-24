@@ -4,34 +4,51 @@ import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
-/** One CSV per cook, named after its first reading. Older cooks stay on disk. */
+/** One CSV per cook, named after its first reading. A cook can end up in more than one. Older cooks stay on disk. */
 class CookFiles(private val dir: File) {
     private val writer = Executors.newSingleThreadExecutor()
+    private var continued: Pair<Long, File>? = null     // start of the loaded cook, and its newest file
 
     /** The newest cook, unless it is too old to still be going. */
     fun loadCurrent(now: Long): List<Reading> {
         fun start(f: File) = f.nameWithoutExtension.toLongOrNull() ?: 0
         // A file from the future was written while the phone's clock was wrong.
-        val file = dir.listFiles { f -> f.extension == "csv" && start(f) <= now + LONGEST_GAP }?.maxByOrNull(::start) ?: return emptyList()
-        val points = runCatching { file.readLines() }.getOrDefault(emptyList()).mapNotNull(::parse)
-        val last = points.lastOrNull() ?: return emptyList()
-        if (abs(now - last.time) > LONGEST_GAP) return emptyList()
-        val ahead = last.time - now
-        if (ahead <= 0) return points
+        val files = dir.listFiles { f -> f.extension == "csv" && start(f) <= now + LONGEST_GAP }.orEmpty().sortedByDescending(::start)
+        fun read(f: File) = runCatching { f.readLines() }.getOrDefault(emptyList()).mapNotNull(::parse)
+        val parts = ArrayList<Pair<File, List<Reading>>>()      // newest first, up to the first long gap
+        for (f in files) {
+            val points = read(f).ifEmpty { null } ?: continue
+            val gap = (parts.lastOrNull()?.second?.first()?.time ?: now) - points.last().time
+            if (if (parts.isEmpty()) abs(gap) > LONGEST_GAP else gap !in 0..LONGEST_GAP) break
+            parts += f to points
+        }
+        // Then forward again, to tell a new piece of meat from the same one the way a running cook does.
+        var cook = emptyList<Reading>()
+        val from = ArrayList<File>()
+        for ((f, points) in parts.asReversed()) {
+            if (cook.isNotEmpty() && isNewCook(cook, points.first())) { cook = emptyList(); from.clear() }
+            cook = cook + points
+            from += f
+        }
+        if (cook.isEmpty()) return cook
+        val ahead = cook.last().time - now
+        if (ahead <= 0) {
+            continued = cook.first().time to from.last()
+            return cook
+        }
         // The phone's clock was set back since. Move the cook along, or it would look live and stop recording.
-        val moved = points.map { it.copy(time = it.time - ahead) }
+        val moved = cook.map { it.copy(time = it.time - ahead) }
         runCatching {
-            File(dir, "${moved.first().time}.csv").writeText(moved.joinToString("") { line(it) })
-            file.delete()
+            val file = File(dir, "${moved.first().time}.csv")
+            file.writeText(moved.joinToString("") { line(it) })
+            from.forEach { if (it != file) it.delete() }
         }
         return moved
     }
 
-    fun append(cookStart: Long, r: Reading) = writer.execute {
-        runCatching {
-            dir.mkdirs()
-            File(dir, "$cookStart.csv").appendText(line(r))
-        }
+    fun append(cookStart: Long, r: Reading) {
+        val file = continued?.takeIf { it.first == cookStart }?.second ?: File(dir, "$cookStart.csv")
+        writer.execute { runCatching { dir.mkdirs(); file.appendText(line(r)) } }
     }
 
     private fun line(r: Reading) = "${r.time},${r.meat},${r.ambient}\n"

@@ -18,6 +18,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,7 +49,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+        Look.night = resources.configuration.isNightModeActive
+        val bars = if (Look.night) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        enableEdgeToEdge(bars, bars)
         val audio = getSystemService(AudioManager::class.java)
         val notifications = getSystemService(NotificationManager::class.java)
         val actions = Actions(
@@ -64,7 +69,9 @@ class MainActivity : ComponentActivity() {
                 audio.getStreamVolume(AudioManager.STREAM_ALARM) == 0 -> "Your phone's alarm volume is at zero, so the alarm can't be heard"
                 else -> null
             }
-            Screen(state, silent, canNotify, actions)
+            CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(Look.goal, Look.goal.copy(alpha = .3f))) {
+                Screen(state, silent, canNotify, actions)
+            }
         }
         // Not from the screen's own code, which is paused while the phone is locked.
         lifecycleScope.launch { cook.state.map { it.alarm.ringing }.distinctUntilChanged().collect(::overLockScreen) }

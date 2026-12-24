@@ -57,7 +57,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -153,7 +152,7 @@ private fun Status(s: CookState, actions: Actions) {
         !s.alarm.stale -> s.ready?.let { r ->
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 if (r.label.isNotEmpty()) Words(r.label)
-                Words(r.value, size = 24.sp, color = Look.ink, weight = FontWeight.SemiBold)
+                Words(r.value, size = 28.sp, color = Look.ink, weight = FontWeight.SemiBold)
                 if (r.detail.isNotEmpty()) Words(r.detail)
             }
         }
@@ -188,12 +187,12 @@ private fun Button(text: String, fill: Color, ink: Color, onClick: () -> Unit) =
 @Composable
 private fun Stats(s: CookState) {
     val last = s.latest ?: return
-    val live = if (s.alarm.stale) Look.dim.copy(alpha = .6f) else Look.ink
+    val live = if (s.alarm.stale) Look.old else Look.ink
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.Bottom) {
         Stat("Ambient", "${degrees(last.ambient)} °C", live, Modifier.weight(1f))
-        Box(Modifier.width(1.dp).fillMaxHeight().background(Look.line))
+        Box(Modifier.width(1.dp).fillMaxHeight().background(Look.grid))
         Stat("Meat, per hour", s.perHour?.let { (if (it > 0) "+" else if (it < 0) "−" else "") + "${kotlin.math.abs(it)} °C" } ?: "–", live, Modifier.weight(1f))
-        Box(Modifier.width(1.dp).fillMaxHeight().background(Look.line))
+        Box(Modifier.width(1.dp).fillMaxHeight().background(Look.grid))
         Stat("Last reading", ago(s.now - last.time), Look.ink, Modifier.weight(1f))
     }
 }
@@ -271,7 +270,7 @@ private fun GoalField(goal: Double?, onTyped: (Double?) -> Unit, onDone: (Double
     BasicTextField(
         text, { if (it.text.length <= 4) { edited = edited || it.text != text.text; text = it; onTyped(value()) } },
         Modifier.width(92.dp).semantics { contentDescription = "Target in degrees" }.focusRequester(focus).onFocusChanged { if (it.isFocused) focused = true else if (focused) finish() },
-        textStyle = TextStyle(color = Look.goal, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, lineHeight = 40.sp),
+        textStyle = Look.type.copy(color = Look.goal, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, lineHeight = 40.sp),
         singleLine = true, cursorBrush = SolidColor(Look.goal),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { finish() }),

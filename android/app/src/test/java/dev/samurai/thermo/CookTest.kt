@@ -31,6 +31,8 @@ class CookTest {
         now += minutes * 60_000L + seconds * 1000L
         onReading(Reading(now, meat, 100.0)); tick()
     }
+    /** Readings are saved on a thread of their own. */
+    private fun written() = Thread.sleep(500)
     private fun write(name: String, text: String) = File(folder.root, name).writeText(text)
 
     @Test fun savesEveryFiveSeconds() {
@@ -77,7 +79,6 @@ class CookTest {
         c.hear(6.0, 1)
         for (i in 0..6) c.hear(6.0 + i * .2, 1)
         val s = c.state.value
-        assertEquals(6.0, s.startMeat!!, 1.0)
         assertTrue(s.points.size > 60)      // the graph keeps everything
         assertTrue("rate ${s.perHour}", s.perHour == null || s.perHour!! in 0..20)
     }
@@ -91,6 +92,64 @@ class CookTest {
         write("${now - 9_000_000}.csv", "${now - 9_000_000},50.0,100.0\n")
         write("${now - 60_000}.csv", "${now - 60_000},20.0,90.0\n\ngarbage\n${now - 55_000},20.1,90.0\n${now - 50_000},20")
         assertEquals(listOf(20.0, 20.1), cook().state.value.points.map { it.meat })
+    }
+
+    /** The first readings were "no value", so later ones went to a file of their own. */
+    @Test fun aCookInTwoFilesIsShownWhole() {
+        val a = now - 3_000_000
+        write("$a.csv", "$a,-17.8,-17.8\n${a + 25_000},41.7,72.8\n${a + 1_900_000},50.4,74.3\n")
+        write("${a + 25_000}.csv", "${a + 1_920_000},50.5,74.3\n${now - 5_000},55.4,75.5\n")
+        write("${a - 90_000_000}.csv", "${a - 90_000_000},60.0,100.0\n")                   // yesterday's
+        assertEquals(listOf(41.7, 50.4, 50.5, 55.4), cook().state.value.points.map { it.meat })
+        cook().hear(56.0, 5); written()
+        assertEquals(5, cook().state.value.points.size)
+    }
+
+    /** What the first versions left on the phone: every restart began a file named after the previous file's first reading. */
+    @Test fun aCookInManyFilesStaysWholeOverRestarts() {
+        val a = now - 3_000_000
+        write("$a.csv", "$a,-17.8,-17.8\n${a + 25_000},41.7,72.8\n${a + 900_000},45.0,74.0\n")
+        write("${a + 25_000}.csv", "${a + 920_000},45.1,74.0\n${a + 1_900_000},50.4,74.3\n")
+        write("${a + 920_000}.csv", "${a + 1_920_000},50.5,74.3\n${a + 2_500_000},53.0,75.0\n")
+        write("${a + 1_920_000}.csv", "${a + 2_520_000},53.1,75.0\n${now - 5_000},55.4,75.5\n")
+        val old = listOf(41.7, 45.0, 45.1, 50.4, 50.5, 53.0, 53.1, 55.4)
+        for (i in 1..3) {
+            val cook = cook()
+            assertEquals(old + (1 until i).map { 55.4 + it }, cook.state.value.points.map { it.meat })
+            cook.hear(55.4 + i, 1)
+            written()
+        }
+        assertEquals(4, folder.root.listFiles()!!.count { it.extension == "csv" })
+    }
+
+    @Test fun aCookInTwoFilesStaysWholeWhenTheClockIsSetBack() {
+        val a = now - 3_000_000
+        write("$a.csv", "$a,41.7,72.8\n${a + 1_900_000},50.4,74.3\n")
+        write("${a + 1_920_000}.csv", "${a + 1_920_000},50.5,74.3\n${now + 20_000},55.4,75.5\n")
+        val whole = listOf(41.7, 50.4, 50.5, 55.4)
+        assertEquals(whole, cook().state.value.points.map { it.meat })
+        val again = cook()
+        assertEquals(whole, again.state.value.points.map { it.meat })
+        again.hear(56.0, 5); written()
+        assertEquals(whole + 56.0, cook().state.value.points.map { it.meat })
+    }
+
+    @Test fun filesWithoutReadingsHideNothing() {
+        val a = now - 3_000_000
+        write("$a.csv", "$a,41.7,72.8\n${a + 900_000},45.0,74.0\n")
+        write("${a + 910_000}.csv", "${a + 910_000},-17.8,-17.8\n")
+        write("${a + 920_000}.csv", "${a + 920_000},45.1,74.0\n${now - 5_000},55.4,75.5\n")
+        write("${now - 1_000}.csv", "")
+        assertEquals(listOf(41.7, 45.0, 45.1, 55.4), cook().state.value.points.map { it.meat })
+    }
+
+    /** Done at 63, the probe cools in a file of its own, then new meat an hour later. */
+    @Test fun theNextPieceOfMeatIsNotJoinedToTheLast() {
+        val a = now - 12_000_000
+        write("$a.csv", "$a,20.0,80.0\n${a + 6_000_000},63.0,80.0\n")
+        write("${a + 6_100_000}.csv", "${a + 6_100_000},24.0,22.0\n${a + 6_200_000},23.0,22.0\n")
+        write("${a + 9_800_000}.csv", "${a + 9_800_000},15.0,80.0\n${now - 5_000},30.0,80.0\n")
+        assertEquals(listOf(15.0, 30.0), cook().state.value.points.map { it.meat })
     }
 
     @Test fun yesterdaysRingingAlarmDoesNotRingToday() {

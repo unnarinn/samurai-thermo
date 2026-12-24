@@ -7,13 +7,11 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,17 +22,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
@@ -44,6 +41,7 @@ import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 private val DEGREE_STEPS = listOf(5, 10, 20, 25, 50, 100)
 private val MINUTE_STEPS = listOf(1, 2, 5, 10, 15, 30, 60, 120, 240, 480)
@@ -53,10 +51,10 @@ fun Graph(points: List<Reading>, goal: Double?, modifier: Modifier = Modifier) {
     var touched by remember { mutableStateOf<Reading?>(null) }
     val current by rememberUpdatedState(points)
     val measurer = rememberTextMeasurer()
-    val small = TextStyle(color = Look.dim, fontSize = 12.sp)
+    val small = Look.type.copy(color = Look.dim, fontSize = 12.sp)
     val shown = touched
 
-    Column(modifier.fillMaxWidth().background(Look.surface, RoundedCornerShape(16.dp)).padding(16.dp, 12.dp)) {
+    Column(modifier.fillMaxWidth().background(Look.surface, RoundedCornerShape(22.dp)).padding(16.dp, 13.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(18.dp), Alignment.CenterVertically) {
             Key(Look.meat, "Meat" + (shown?.let { " ${degrees(it.meat)}°" } ?: ""))
             Key(Look.ambient, "Ambient" + (shown?.let { " ${degrees(it.ambient)}°" } ?: ""))
@@ -100,8 +98,11 @@ fun Graph(points: List<Reading>, goal: Double?, modifier: Modifier = Modifier) {
             var v = low
             while (v <= high) {
                 drawLine(if (v == low) Look.axis else Look.grid, Offset(left, y(v)), Offset(right, y(v)), 1.dp.toPx())
-                val text = measurer.measure("${v.toInt()}°", small)
-                drawText(text, topLeft = Offset(left - text.size.width - 7.dp.toPx(), y(v) - text.size.height / 2))
+                // Every other line is enough, unless there are only a few.
+                if ((high - low) / step < 3 || (v / step).roundToInt() % 2 == 0) {
+                    val text = measurer.measure("${v.toInt()}°", small)
+                    drawText(text, topLeft = Offset(left - text.size.width - 7.dp.toPx(), y(v) - text.size.height / 2))
+                }
                 v += step
             }
             val room = maxOf(2, ((right - left) / 72.dp.toPx()).toInt())
@@ -116,11 +117,10 @@ fun Graph(points: List<Reading>, goal: Double?, modifier: Modifier = Modifier) {
                 t += every
             }
             if (goal != null) {
-                drawLine(Look.goal, Offset(left, y(goal)), Offset(right, y(goal)), 1.5.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
+                dots(Look.goal, Offset(left, y(goal)), Offset(right, y(goal)))
             }
 
-            fun series(color: Color, wash: Float, value: (Reading) -> Double) {
+            fun series(color: Color, filled: Boolean, value: (Reading) -> Double) {
                 val line = Path(); val fill = Path()
                 var from = 0f; var last: Reading? = null; var lastX = 0f
                 fun close() { if (last != null) { fill.lineTo(lastX, bottom); fill.lineTo(from, bottom); fill.close() } }
@@ -135,11 +135,11 @@ fun Graph(points: List<Reading>, goal: Double?, modifier: Modifier = Modifier) {
                     last = p; lastX = px
                 }
                 close()
-                drawPath(fill, Brush.verticalGradient(listOf(color.copy(alpha = wash), color.copy(alpha = 0f)), top, bottom))
-                drawPath(line, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+                if (filled) drawPath(fill, color.copy(alpha = .10f))
+                drawPath(line, color, style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
             }
-            series(Look.ambient, .16f) { it.ambient }
-            series(Look.meat, .30f) { it.meat }
+            series(Look.ambient, false) { it.ambient }
+            series(Look.meat, true) { it.meat }
 
             val mark = shown ?: points.last()
             if (shown != null) {
@@ -148,17 +148,19 @@ fun Graph(points: List<Reading>, goal: Double?, modifier: Modifier = Modifier) {
                 drawText(text, topLeft = Offset(x(mark.time) - text.size.width / 2, size.height - text.size.height))
             }
             for ((color, value) in listOf(Look.ambient to mark.ambient, Look.meat to mark.meat)) {
-                drawCircle(Look.surface, 6.dp.toPx(), Offset(x(mark.time), y(value)))
-                drawCircle(color, 4.dp.toPx(), Offset(x(mark.time), y(value)))
+                drawCircle(color, 4.5.dp.toPx(), Offset(x(mark.time), y(value)))
             }
             // Label the newest values, unless they would sit on top of each other.
             if (shown == null && abs(y(mark.meat) - y(mark.ambient)) > 16.dp.toPx()) for (value in listOf(mark.meat, mark.ambient)) {
-                val text = measurer.measure("${degrees(value)}°", small)
+                val text = measurer.measure("${degrees(value)}°", small.copy(color = Look.ink))
                 drawText(text, topLeft = Offset(x(mark.time) + 9.dp.toPx(), y(value) - text.size.height / 2))
             }
         }
     }
 }
+
+private fun DrawScope.dots(color: Color, from: Offset, to: Offset) =
+    drawLine(color, from, to, 1.8.dp.toPx(), StrokeCap.Round, PathEffect.dashPathEffect(floatArrayOf(.1f, 6.dp.toPx())))
 
 // Room for the numbers beside the graph, which grow with the phone's text size.
 private fun Density.leftEdge() = 8.dp.toPx() + 2.2f * 12.sp.toPx()
@@ -169,8 +171,9 @@ private fun span(points: List<Reading>) = maxOf(points.last().time - points.firs
 
 @Composable
 private fun Key(color: Color, text: String, dashed: Boolean = false) = Row(verticalAlignment = Alignment.CenterVertically) {
-    Row(Modifier.padding(end = 6.dp), Arrangement.spacedBy(4.dp)) {
-        if (dashed) repeat(2) { Box(Modifier.size(6.dp, 2.dp).background(color)) } else Box(Modifier.size(16.dp, 2.dp).background(color))
+    Canvas(Modifier.padding(end = 7.dp).size(16.dp, 6.dp)) {
+        val from = Offset(2.dp.toPx(), center.y); val to = Offset(size.width - 2.dp.toPx(), center.y)
+        if (dashed) dots(color, from, to) else drawLine(color, from, to, 3.5.dp.toPx(), StrokeCap.Round)
     }
     Words(text)
 }
