@@ -54,7 +54,8 @@ fun forecastText(points: List<Reading>, goal: Double, now: Long): Ready {
                 val old = points.filter { it.time <= end - 3_600_000 }
                 val before = if (old.isEmpty()) null else usable(Forecast.run(old, goal), end - 3_600_000)
                 val range = (if (goal > 75) "Rough guess, " else "Likely ") + "${soon(good.low!!, now)} to ${soon(good.high!!, now)}"
-                Ready(label, soon(good.mid!!, now), range + if (before != null) "\nAn hour ago it said ${soon(before.mid!!, now)}" else "")
+                Ready(label, soon(good.mid!!, now), range + if (before != null) "\nAn hour ago it said ${soon(before.mid!!, now)}" else "",
+                    Ahead(good.path, good.low, good.high, soon(good.mid, now).take(5)))
             } else if (warmed >= 1 && usable(f, end, width = 2.5) != null && end - points.first().time >= enough(f, end, goal)) {
                 Ready("Ready sometime from", "${soon(f.low!!, now)} to ${soon(f.high!!, now)}", "Gets more exact as it cooks")
             } else if (f.low == null && f.slope < .05) {

@@ -99,20 +99,20 @@ private fun DrawScope.light(color: Color, head: Float, limit: Float) {
     }
 }
 
-/** The temperature a touch points at, or null in the gap at the bottom. */
-private fun tempAt(p: Offset): Int? {
+/** The temperature a touch points at, or null in the gap at the bottom. A drag may run a little past the ends, a tap may not. */
+private fun tempAt(p: Offset, past: Float = 0f): Int? {
     val v = p - CENTER
     val turn = (atan2(v.y, v.x) * 180 / PI - 135 + 720) % 360
     return when {
         turn <= 270 -> (turn / 2.7).roundToInt().coerceIn(1, 100)
-        turn < 280 -> 100
-        turn > 350 -> 1
+        turn < 270 + past -> 100
+        turn > 360 - past -> 1
         else -> null
     }
 }
 
 @Composable
-fun Dial(s: CookState, onGoal: (Double) -> Unit, modifier: Modifier = Modifier, target: @Composable () -> Unit) {
+fun Dial(s: CookState, onGoal: (Double) -> Unit, steady: Boolean, modifier: Modifier = Modifier, target: @Composable () -> Unit) {
     val live = !s.alarm.stale
     val meat = s.latest?.meat?.toFloat()
     val searching = s.latest == null && s.radio == Radio.On
@@ -176,7 +176,7 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, modifier: Modifier = Modifier, 
                                 fun follow(change: PointerInputChange) {
                                     if (change.id != down.id) return   // a second finger
                                     change.consume()
-                                    val t = tempAt(change.position / k)
+                                    val t = tempAt(change.position / k, past = 10f)
                                     if (t != null && t != last && abs(t - last) < 50) {
                                         last = t
                                         haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
@@ -246,8 +246,10 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, modifier: Modifier = Modifier, 
             }
         }
         // On a small dial the target shrinks with it, so it still fits in the gap.
-        val shrink = (maxWidth / 330.dp).coerceAtMost(1f)
-        CompositionLocalProvider(LocalDensity provides Density(density.density * shrink, density.fontScale)) {
+        // Not while it's held: a new density cuts off the gesture.
+        val shrink = remember { floatArrayOf(0f) }
+        if (!steady || shrink[0] == 0f) shrink[0] = (maxWidth / 330.dp).coerceAtMost(1f)
+        CompositionLocalProvider(LocalDensity provides Density(density.density * shrink[0], density.fontScale)) {
             Box(Modifier.align(Alignment.BottomCenter)) { target() }
         }
     }

@@ -1,5 +1,6 @@
 package dev.samurai.thermo
 
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.ln
@@ -19,8 +20,11 @@ object Forecast {
     sealed interface Result
     data object Early : Result
     data object Done : Result
-    /** Epoch milliseconds, or null when the target is not reached within 24 hours. */
-    data class Estimate(val low: Long?, val mid: Long?, val high: Long?, val airNow: Double, val slope: Double) : Result
+    /** Epoch milliseconds, or null when the target is not reached within 24 hours. The path runs from the newest reading to the target at [mid]. */
+    data class Estimate(
+        val low: Long?, val mid: Long?, val high: Long?, val airNow: Double, val slope: Double,
+        val path: List<Pair<Long, Double>> = emptyList(),
+    ) : Result
 
     private const val WAIT = 4.0             // minutes
     private const val WINDOW = 150.0
@@ -40,6 +44,7 @@ object Forecast {
 
     private class Fit(val ta: Double, val tb: Double, val wet: Double, val lead: Double, val half: Double, val score: Double)
     private class End(val time: Double, val weight: Double)
+    private class Run(val fit: Fit, val keep: Double, val drying: Double, val time: Double, val weight: Double)
 
     fun run(points: List<Reading>, goal: Double): Result {
         val end = points.last().time / 1000.0
@@ -107,28 +112,36 @@ object Forecast {
         val slope = top / bottom / step
         val airNow = level + slope * center * step
 
+        /** Minutes until the core reaches the target, or infinity. */
+        fun ahead(p: Fit, keep: Double, drying: Double, path: MutableList<Pair<Double, Double>>? = null): Double {
+            var core = now; var shell = now + p.lead; var inner = now + p.half; var t = 0.0; var dt = step
+            var ka = share(dt, p.ta); var kb = share(dt, p.tb); var kc = share(dt, .3 * p.tb)
+            if (maxOf(core, maxOf(inner, shell), maxOf(airNow, airNow + slope * keep)) < goal) return Double.POSITIVE_INFINITY
+            while (core < goal && t < HORIZON) {
+                if (dt < 8 && t >= 40 * dt) {   // far ahead, longer steps are exact enough
+                    dt *= 2
+                    ka = share(dt, p.ta); kb = share(dt, p.tb); kc = share(dt, .3 * p.tb)
+                }
+                t += dt
+                core += kb * (inner - core)
+                inner += kc * (shell - inner)
+                val rise = if (keep > 0) slope * keep * (1 - exp(-t / keep)) else 0.0
+                shell += ka * (airNow + rise - p.wet * exp(-t / drying) * steam(shell) - shell)
+                path?.add(t to core)
+            }
+            return if (core >= goal) t else Double.POSITIVE_INFINITY
+        }
+
         val ends = ArrayList<End>()
+        val runs = ArrayList<Run>()
         var total = 0.0
         for (p in fits) {
             val w = exp(best - p.score)
             if (w < .03) continue
             for ((keep, drying) in AIR) {
-                var core = now; var shell = now + p.lead; var inner = now + p.half; var t = 0.0; var dt = step
-                var ka = share(dt, p.ta); var kb = share(dt, p.tb); var kc = share(dt, .3 * p.tb)
-                if (maxOf(core, maxOf(inner, shell), maxOf(airNow, airNow + slope * keep)) < goal) t = HORIZON   // never gets there
-                while (core < goal && t < HORIZON) {
-                    if (dt < 8 && t >= 40 * dt) {   // far ahead, longer steps are exact enough
-                        dt *= 2
-                        ka = share(dt, p.ta); kb = share(dt, p.tb); kc = share(dt, .3 * p.tb)
-                    }
-                    t += dt
-                    core += kb * (inner - core)
-                    inner += kc * (shell - inner)
-                    val rise = if (keep > 0) slope * keep * (1 - exp(-t / keep)) else 0.0
-                    shell += ka * (airNow + rise - p.wet * exp(-t / drying) * steam(shell) - shell)
-                }
-                for ((k, part) in if (goal > 75) SPREAD_HOT else SPREAD)
-                    ends += End(if (core >= goal) t * k else Double.POSITIVE_INFINITY, w * part)
+                val t = ahead(p, keep, drying)
+                runs += Run(p, keep, drying, t, w)
+                for ((k, part) in if (goal > 75) SPREAD_HOT else SPREAD) ends += End(t * k, w * part)
                 total += w * 9
             }
         }
@@ -138,6 +151,14 @@ object Forecast {
             for (e in ends) { sum += e.weight; if (sum >= q * total) return if (e.time.isInfinite()) null else ((end + e.time * 60) * 1000).toLong() }
             return null
         }
-        return Estimate(at(.1), at(.5), at(.9), airNow, slope)
+        val mid = at(.5)
+        return Estimate(at(.1), mid, at(.9), airNow, slope, if (mid == null) emptyList() else {
+            // The likeliest run that ends about then, stretched to end exactly then.
+            val left = mid / 1000.0 - end
+            val near = runs.filter { !it.time.isInfinite() }.sortedBy { abs(it.time * 60 - left) }.take(maxOf(1, runs.size / 10)).maxBy { it.weight }
+            val steps = ArrayList<Pair<Double, Double>>()
+            ahead(near.fit, near.keep, near.drying, steps)
+            listOf(points.last().time to now) + steps.dropLast(1).map { (t, v) -> ((end + left * t / near.time) * 1000).toLong() to v } + (mid to goal)
+        })
     }
 }

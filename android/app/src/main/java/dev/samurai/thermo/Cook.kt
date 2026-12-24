@@ -22,7 +22,10 @@ import kotlinx.coroutines.withContext
 enum class Radio { NoPermission, Off, On, Failed, Taken, NoProbe }
 
 /** What the forecast has to say, ready to show. */
-data class Ready(val label: String, val value: String, val detail: String)
+data class Ready(val label: String, val value: String, val detail: String, val ahead: Ahead? = null)
+
+/** How the meat is expected to warm from here to the target, and when it could get there. */
+data class Ahead(val path: List<Pair<Long, Double>>, val low: Long, val high: Long, val time: String)
 
 data class CookState(
     val now: Long,

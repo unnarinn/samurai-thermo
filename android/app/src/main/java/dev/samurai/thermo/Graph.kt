@@ -47,8 +47,10 @@ private val DEGREE_STEPS = listOf(5, 10, 20, 25, 50, 100)
 private val MINUTE_STEPS = listOf(1, 2, 5, 10, 15, 30, 60, 120, 240, 480)
 
 @Composable
-fun Graph(points: List<Reading>, goal: Double?, modifier: Modifier = Modifier) {
+fun Graph(points: List<Reading>, goal: Double?, forecast: Ahead?, modifier: Modifier = Modifier) {
     var touched by remember { mutableStateOf<Reading?>(null) }
+    // Readings get at least a third of the width, and all of it under a finger.
+    val ahead = forecast?.takeIf { touched == null && it.high - points.last().time <= 2 * (points.last().time - points.first().time) }
     val current by rememberUpdatedState(points)
     val measurer = rememberTextMeasurer()
     val small = Look.type.copy(color = Look.dim, fontSize = 12.sp)
@@ -62,13 +64,13 @@ fun Graph(points: List<Reading>, goal: Double?, modifier: Modifier = Modifier) {
         }
         Canvas(
             Modifier.fillMaxWidth().padding(top = 8.dp).weight(1f)
-                .semantics { contentDescription = "Meat and ambient temperature over this cook. Drag sideways to read values." }
+                .semantics { contentDescription = "Meat and ambient temperature over this cook" + (ahead?.let { ", and the forecast: ready around ${it.time}" } ?: "") + ". Drag sideways to read values." }
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val left = leftEdge(); val right = size.width - rightEdge()
                         fun show(x: Float) {
                             val all = current
-                            val span = span(all)
+                            val span = span(all, null)
                             val t = all.first().time + ((x - left) / (right - left) * span).toLong()
                             touched = all.minBy { abs(it.time - t) }
                         }
@@ -83,7 +85,7 @@ fun Graph(points: List<Reading>, goal: Double?, modifier: Modifier = Modifier) {
             val left = leftEdge(); val right = size.width - rightEdge()
             val top = 10.dp.toPx(); val bottom = size.height - 7.dp.toPx() - 17.sp.toPx()
             val start = points.first().time
-            val span = span(points)
+            val span = span(points, ahead)
 
             var high = points.maxOf { maxOf(it.meat, it.ambient) }
             var low = minOf(0.0, points.minOf { minOf(it.meat, it.ambient) })
@@ -119,6 +121,22 @@ fun Graph(points: List<Reading>, goal: Double?, modifier: Modifier = Modifier) {
             if (goal != null) {
                 dots(Look.goal, Offset(left, y(goal)), Offset(right, y(goal)))
             }
+            val last = points.last()
+            // Until the forecast catches up with a new target or a returning signal, only its room is kept.
+            if (goal != null && ahead != null && ahead.path.last().let { it.second == goal && it.first > last.time }) {
+                val end = ahead.path.last().first
+                drawLine(Look.goal.copy(alpha = .22f), Offset(x(maxOf(ahead.low, last.time)), y(goal)), Offset(x(ahead.high), y(goal)), 8.dp.toPx(), StrokeCap.Round)
+                val line = Path().apply {
+                    moveTo(x(last.time), y(last.meat))
+                    for ((t, v) in ahead.path) if (t > last.time) lineTo(x(t), y(v))
+                }
+                drawPath(line, Look.meat, style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(5.dp.toPx(), 6.dp.toPx()))))
+                drawCircle(Look.goal, 4.5.dp.toPx(), Offset(x(end), y(goal)))
+                val text = measurer.measure(ahead.time, small.copy(color = Look.ink))
+                val beside = maxOf(x(end) - text.size.width / 2, x(last.time) + 9.dp.toPx())     // clear of the newest dots
+                drawText(text, topLeft = Offset(minOf(beside, size.width - text.size.width), y(goal) - text.size.height - 8.dp.toPx()))
+            }
 
             fun series(color: Color, filled: Boolean, value: (Reading) -> Double) {
                 val line = Path(); val fill = Path()
@@ -151,7 +169,7 @@ fun Graph(points: List<Reading>, goal: Double?, modifier: Modifier = Modifier) {
                 drawCircle(color, 4.5.dp.toPx(), Offset(x(mark.time), y(value)))
             }
             // Label the newest values, unless they would sit on top of each other.
-            if (shown == null && abs(y(mark.meat) - y(mark.ambient)) > 16.dp.toPx()) for (value in listOf(mark.meat, mark.ambient)) {
+            if (shown == null && ahead == null && abs(y(mark.meat) - y(mark.ambient)) > 16.dp.toPx()) for (value in listOf(mark.meat, mark.ambient)) {
                 val text = measurer.measure("${degrees(value)}°", small.copy(color = Look.ink))
                 drawText(text, topLeft = Offset(x(mark.time) + 9.dp.toPx(), y(value) - text.size.height / 2))
             }
@@ -167,7 +185,7 @@ private fun Density.leftEdge() = 8.dp.toPx() + 2.2f * 12.sp.toPx()
 private fun Density.rightEdge() = 10.dp.toPx() + 3 * 12.sp.toPx()
 
 /** At least 5 minutes, so the first readings don't stretch across the whole graph. */
-private fun span(points: List<Reading>) = maxOf(points.last().time - points.first().time, 300_000L)
+private fun span(points: List<Reading>, ahead: Ahead?) = maxOf(maxOf(points.last().time, ahead?.high ?: 0) - points.first().time, 300_000L)
 
 @Composable
 private fun Key(color: Color, text: String, dashed: Boolean = false) = Row(verticalAlignment = Alignment.CenterVertically) {

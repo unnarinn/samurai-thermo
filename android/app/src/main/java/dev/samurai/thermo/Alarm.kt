@@ -45,7 +45,7 @@ class Alarm(saved: Saved = Saved(), private val quietAfterRestart: Long = 0) {
         val watching = goal != null && saved.goal != null && saved.watching && !saved.finished && !saved.lostSilenced
         // Changing the target halfway keeps the same cook. After it was reached, it's for the next piece.
         saved = Saved(goal = goal, watching = watching, cooked = saved.cooked && !saved.reached)
-        quietUntil = now + SETTLE   // don't ring halfway through dragging
+        quietUntil = now + SETTLE   // what it passes while dragging doesn't count
     }
 
     fun check(latest: Reading?, now: Long): Status {
@@ -53,7 +53,7 @@ class Alarm(saved: Saved = Saved(), private val quietAfterRestart: Long = 0) {
         saved.goal?.let { goal ->
             if (saved.finished && (if (stale) saved.cooked else latest.meat < goal - 2)) saved = if (saved.cooked) Saved() else Saved(goal)   // the probe came out
             else if (!stale) saved = saved.copy(
-                watching = true, lostSilenced = false, cooked = saved.cooked || (!saved.reached && latest.meat < goal),
+                watching = true, lostSilenced = false, cooked = saved.cooked || (!saved.reached && latest.meat < goal && now > quietUntil),
                 reached = saved.reached || (latest.meat >= goal && now > quietUntil),
             )
         }

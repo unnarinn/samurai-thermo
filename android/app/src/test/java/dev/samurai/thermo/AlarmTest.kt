@@ -59,6 +59,16 @@ class AlarmTest {
         assertFalse(a.live(44.0, 10).ringing)
     }
 
+    /** Done at 75, and on the way down to the next piece's 55 the target passes 74, just above the resting meat. */
+    @Test fun whatTheTargetPassesWhileSlidingDoesNotCount() {
+        val a = alarm(75.0); a.live(70.0, 0); a.live(75.0, 5); a.stop(); a.live(73.5, 60)
+        for (g in 74 downTo 55) { a.setGoal(g.toDouble(), at(61)); a.live(73.5, 61) }
+        assertTrue(a.live(73.4, 70).ringing)
+        a.stop(); a.live(30.0, 80)
+        assertEquals(55.0, a.saved.goal!!, 0.0)
+        assertTrue(a.live(55.0, 4000).ringing)
+    }
+
     @Test fun targetBelowTheMeatRings() {
         val a = alarm(40.0)
         assertTrue(a.live(44.0, 0).ringing)

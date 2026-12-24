@@ -1,10 +1,17 @@
 package dev.samurai.thermo
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,8 +30,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -34,27 +41,46 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +94,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 
 class Actions(
@@ -83,6 +113,7 @@ class Actions(
 @Composable
 fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) {
     val focus = LocalFocusManager.current
+    var held by remember { mutableStateOf(false) }      // a finger is turning the target
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Look.page).pointerInput(Unit) { detectTapGestures { focus.clearFocus() } }
             .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)).padding(horizontal = 16.dp),
@@ -92,7 +123,7 @@ fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) 
         val small = maxHeight < 660.dp
         Layout(
             {
-                Dial(s, actions.setGoal) { Target(s, silent, actions) }
+                Dial(s, actions.setGoal, steady = held) { Target(s, silent, actions, held) { held = it } }
                 Column(
                     Modifier.fillMaxWidth().heightIn(min = if (small) 100.dp else 120.dp).padding(vertical = if (small) 8.dp else 14.dp),
                     Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
@@ -104,7 +135,7 @@ fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) 
                 }
                 if (s.points.isNotEmpty()) {
                     Stats(s)
-                    Graph(s.points, s.goal)
+                    Graph(s.points, s.goal, s.ready?.ahead)
                 }
             },
             Modifier.widthIn(max = 480.dp).verticalScroll(rememberScrollState()),   // only moves if huge text can't fit at all
@@ -205,7 +236,7 @@ private fun Stat(name: String, value: String, color: Color, modifier: Modifier) 
 
 /** Sits in the gap at the bottom of the ring. */
 @Composable
-private fun Target(s: CookState, silent: String?, actions: Actions) {
+private fun Target(s: CookState, silent: String?, actions: Actions, held: Boolean, onHeld: (Boolean) -> Unit) {
     val goal = s.goal
     var editing by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf<Double?>(null) }
@@ -214,39 +245,139 @@ private fun Target(s: CookState, silent: String?, actions: Actions) {
         editing = false
         actions.setGoal((from + by).coerceIn(1.0, 100.0))
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(Look.minus, "Lower target by 1 degree", Look.goal, 52.dp) { step(-1) }
-        Column(Modifier.widthIn(min = 92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (goal != null) {
-                    val waiting = s.alarm.stale && !s.alarm.watching && !s.alarm.ringing
-                    val off = silent != null || s.alarm.stopped || waiting
-                    val why = when {
-                        silent != null -> silent
-                        s.alarm.stopped -> "Alarm stopped"
-                        waiting -> "The alarm starts once there is a signal"
-                        else -> "Alarm set for ${goalText(goal)}°. It also rings if the signal is lost"
-                    }
-                    IconButton(if (off) Look.bellOff else Look.bell, why, if (off) Look.warn else Look.goal, 28.dp, 18.dp) { actions.explain(why) }
+    val up by animateFloatAsState(if (held) 1f else 0f, spring(stiffness = 500f), label = "up")
+    val rest = Modifier.graphicsLayer { alpha = (1 - 2 * up).coerceIn(0f, 1f) }     // makes way for the wheel
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(rest.heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (goal != null) {
+                val waiting = s.alarm.stale && !s.alarm.watching && !s.alarm.ringing
+                val off = silent != null || s.alarm.stopped || waiting
+                val why = when {
+                    silent != null -> silent
+                    s.alarm.stopped -> "Alarm stopped"
+                    waiting -> "The alarm starts once there is a signal"
+                    else -> "Alarm set for ${goalText(goal)}°. It also rings if the signal is lost"
                 }
-                Words("Target")
-                if (goal != null) IconButton(Look.cross, "Clear target", Look.dim, 28.dp, 18.dp) { editing = false; actions.setGoal(null) }
+                IconButton(if (off) Look.bellOff else Look.bell, why, if (off) Look.warn else Look.goal, 28.dp, 18.dp, enabled = !held) { actions.explain(why) }
             }
-            if (editing) GoalField(goal, { typed = it }) { value ->
+            Words("Target")
+            if (goal != null) IconButton(Look.cross, "Clear target", Look.dim, 28.dp, 18.dp, enabled = !held) { editing = false; actions.setGoal(null) }
+        }
+        // Close around the number: further out they would touch the ends of the ring.
+        val wide = with(LocalDensity.current) { 30.sp.toDp() * 2.3f }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(Look.minus, "Lower target by 1 degree", Look.goal, 48.dp, modifier = rest, enabled = !held) { step(-1) }
+            if (editing) GoalField(goal, wide, { typed = it }) { value ->
                 if (editing) { editing = false; if (value != null) actions.setGoal(value) }
             }
-            else Words(
-                if (goal == null) "–" else "${goalText(goal)}°",
-                Modifier.clip(CircleShape).clickable(onClickLabel = "Type a target", role = Role.Button) { typed = null; editing = true }.padding(horizontal = 12.dp),
-                size = 30.sp, color = if (goal == null) Look.dim else Look.goal, weight = FontWeight.SemiBold,
-            )
+            else Goal(goal, wide, { up }, onHeld, { typed = null; editing = true }) { actions.setGoal(it) }
+            IconButton(Look.plus, "Raise target by 1 degree", Look.goal, 48.dp, modifier = rest, enabled = !held) { step(1) }
         }
-        IconButton(Look.plus, "Raise target by 1 degree", Look.goal, 52.dp) { step(1) }
     }
 }
 
+/** The target. Tap to type it. Hold it and a wheel comes up under the finger: slide right for more, left for less. */
 @Composable
-private fun GoalField(goal: Double?, onTyped: (Double?) -> Unit, onDone: (Double?) -> Unit) {
+private fun Goal(goal: Double?, wide: Dp, up: () -> Float, onHeld: (Boolean) -> Unit, onType: () -> Unit, onGoal: (Double) -> Unit) {
+    val current by rememberUpdatedState(goal)
+    val type by rememberUpdatedState(onType)
+    val set by rememberUpdatedState(onGoal)
+    val hold by rememberUpdatedState(onHeld)
+    val haptics = LocalHapticFeedback.current
+    var pressed by remember { mutableStateOf(false) }
+    var turned by remember { mutableFloatStateOf(0f) }
+    var start by remember { mutableStateOf<Double?>(null) }     // shown, but not set until the wheel turns
+    val swell by animateFloatAsState(if (pressed) 1f else 0f, tween(HOLD.toInt()), label = "swell")
+    DisposableEffect(Unit) { onDispose { hold(false) } }
+
+    Box(
+        Modifier.widthIn(min = wide).heightIn(min = 48.dp)
+            .semantics(mergeDescendants = true) { role = Role.Button; onClick("Type a target") { type(); true } }
+            .onKeyEvent { (it.key == Key.Enter || it.key == Key.DirectionCenter).also { ok -> if (ok && it.type == KeyEventType.KeyUp) type() } }.focusable()
+            .drawBehind { if (up() > .01f) wheel(turned, up().coerceIn(0f, 1f)) }
+            .pointerInput(Unit) {
+                val notch = NOTCH.toPx()
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    pressed = true
+                    try {
+                        var tapped = false; var left = false
+                        withTimeoutOrNull(HOLD) {
+                            while (true) {
+                                val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                val move = (c ?: down).position - down.position
+                                if (c == null || c.isConsumed) left = true
+                                else if (c.changedToUp()) { c.consume(); tapped = true }
+                                else if (abs(move.y) > viewConfiguration.touchSlop && abs(move.y) > abs(move.x)) left = true
+                                else if (abs(move.x) <= viewConfiguration.touchSlop) continue
+                                break
+                            }
+                        }
+                        if (tapped) type()
+                        if (tapped || left) return@awaitEachGesture
+
+                        hold(true)
+                        haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                        var value = current ?: 60.0
+                        var known = current != null; var moved = false
+                        var carried = 0f
+                        start = value
+                        turned = 0f
+                        drag(down.id) { change ->
+                            val x = change.positionChange().x
+                            change.consume()
+                            if (current != null) known = true else if (known) return@drag     // cleared meanwhile
+                            if (if (x > 0) value >= 100 else value <= 1) { carried = 0f; return@drag }   // the wheel stops at the ends
+                            carried += x; turned += x
+                            val notches = (carried / notch).toInt()
+                            if (notches == 0) return@drag
+                            carried -= notches * notch
+                            moved = true
+                            value = (value + notches).coerceIn(1.0, 100.0)
+                            haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                            set(value)
+                        }
+                        // A slow tap is still a tap.
+                        val up = currentEvent.changes.firstOrNull { it.id == down.id }
+                        if (!moved && up?.pressed == false && up.uptimeMillis - down.uptimeMillis < SLOW_TAP) type()
+                    } finally { pressed = false; start = null; hold(false) }
+                }
+            },
+        Alignment.Center,
+    ) {
+        Words(
+            (goal ?: start)?.let { "${goalText(it)}°" } ?: "–",
+            Modifier.graphicsLayer {     // above the finger while it's held
+                translationY = -40.dp.toPx() * up()
+                scaleX = 1 + .06f * swell + .2f * up(); scaleY = scaleX
+            },
+            size = 30.sp, color = if (goal == null && start == null) Look.dim else Look.goal, weight = FontWeight.SemiBold,
+        )
+    }
+}
+
+private const val HOLD = 220L       // milliseconds
+private const val SLOW_TAP = 500L
+private val NOTCH = 10.dp           // one degree
+
+/** Fine marks on a wheel seen from the front, turned by [turn] and fading out at both sides. */
+private fun DrawScope.wheel(turn: Float, open: Float) {
+    val radius = 112.dp.toPx(); val notch = NOTCH.toPx()
+    val most = (radius * PI.toFloat() / 2 / notch).toInt()
+    val tall = 7.dp.toPx()
+    for (i in -most..most) {
+        val angle = (i * notch + turn % notch) / radius
+        val near = cos(angle)
+        if (near <= 0) continue
+        val x = center.x + sin(angle) * radius * (.85f + .15f * open)
+        drawLine(Look.dim.copy(alpha = .75f * near * near * open), Offset(x, center.y - tall), Offset(x, center.y + tall), 1.2.dp.toPx(), StrokeCap.Round)
+    }
+    drawLine(Look.goal.copy(alpha = open), Offset(center.x, center.y - 1.6f * tall), Offset(center.x, center.y + 1.6f * tall), 2.dp.toPx(), StrokeCap.Round)
+}
+
+@Composable
+private fun GoalField(goal: Double?, wide: Dp, onTyped: (Double?) -> Unit, onDone: (Double?) -> Unit) {
     val start = goal?.let(::goalText) ?: ""
     var text by remember { mutableStateOf(TextFieldValue(start, TextRange(0, start.length))) }
     var focused by remember { mutableStateOf(false) }
@@ -269,7 +400,7 @@ private fun GoalField(goal: Double?, onTyped: (Double?) -> Unit, onDone: (Double
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { finish() }   // the phone was locked, or the app left
     BasicTextField(
         text, { if (it.text.length <= 4) { edited = edited || it.text != text.text; text = it; onTyped(value()) } },
-        Modifier.width(92.dp).semantics { contentDescription = "Target in degrees" }.focusRequester(focus).onFocusChanged { if (it.isFocused) focused = true else if (focused) finish() },
+        Modifier.width(wide).semantics { contentDescription = "Target in degrees" }.focusRequester(focus).onFocusChanged { if (it.isFocused) focused = true else if (focused) finish() },
         textStyle = Look.type.copy(color = Look.goal, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, lineHeight = 40.sp),
         singleLine = true, cursorBrush = SolidColor(Look.goal),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
@@ -279,6 +410,6 @@ private fun GoalField(goal: Double?, onTyped: (Double?) -> Unit, onDone: (Double
 }
 
 @Composable
-private fun IconButton(icon: ImageVector, label: String, tint: Color, size: Dp, iconSize: Dp = 24.dp, onClick: () -> Unit) = Box(
-    Modifier.size(size).clip(CircleShape).clickable(role = Role.Button, onClick = onClick), Alignment.Center,
+private fun IconButton(icon: ImageVector, label: String, tint: Color, size: Dp, iconSize: Dp = 24.dp, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) = Box(
+    modifier.size(size).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = onClick), Alignment.Center,
 ) { Image(icon, label, Modifier.size(iconSize), colorFilter = ColorFilter.tint(tint)) }

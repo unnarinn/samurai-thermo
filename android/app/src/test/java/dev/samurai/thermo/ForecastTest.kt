@@ -34,6 +34,21 @@ class ForecastTest {
         }
     }
 
+    @Test fun thePathRunsFromTheNewestReadingToTheTarget() {
+        var drawn = 0
+        for (c in cases) {
+            val r = Forecast.run(c.points, c.goal) as? Forecast.Estimate ?: continue
+            if (r.mid == null) { assertTrue(r.path.isEmpty()); continue }
+            drawn++
+            assertEquals(c.points.last().time, r.path.first().first)
+            assertEquals(c.points.last().meat, r.path.first().second, 1.0)
+            assertEquals(r.mid to c.goal, r.path.last())
+            assertTrue(r.path.zipWithNext().all { (a, b) -> a.first < b.first })
+            assertTrue(r.path.dropLast(1).all { it.second in c.points.last().meat - 3..c.goal })
+        }
+        assertTrue(drawn >= 5)
+    }
+
     @Test fun surfacesTheHeatNeeded() {
         val flat = List(400) { Reading(it * 10_000L, 40.0 + it * .01, 50.0) }
         val r = Forecast.run(flat, 66.0) as Forecast.Estimate
