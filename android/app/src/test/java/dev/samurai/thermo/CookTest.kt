@@ -1,0 +1,153 @@
+package dev.samurai.thermo
+
+import java.io.File
+import java.time.ZoneOffset
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Runnable
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class CookTest {
+    @get:Rule val folder = TemporaryFolder()
+    private var now = 1_800_000_000_000L
+    private val store = object : AlarmStore {
+        var value = Alarm.Saved()
+        override fun load() = value
+        override fun save(value: Alarm.Saved) { this.value = value }
+    }
+    // The app does everything on one thread. Here the forecast is left out instead of running on another.
+    private val never = object : CoroutineDispatcher() {
+        override fun dispatch(context: CoroutineContext, block: Runnable) {}
+    }
+    private fun cook() = Cook(CookFiles(folder.root), store, CoroutineScope(never)) { now }
+    private fun Cook.hear(meat: Double, minutes: Int = 0, seconds: Int = 0) {
+        now += minutes * 60_000L + seconds * 1000L
+        onReading(Reading(now, meat, 100.0)); tick()
+    }
+    private fun write(name: String, text: String) = File(folder.root, name).writeText(text)
+
+    @Test fun savesEveryFiveSeconds() {
+        val c = cook()
+        repeat(21) { c.hear(20.0, seconds = 1) }
+        assertEquals(5, c.state.value.points.size)
+    }
+
+    @Test fun outOfRangeForAnHourKeepsTheCook() {
+        val c = cook(); c.hear(40.0); c.hear(44.0, 65)
+        assertEquals(2, c.state.value.points.size)
+    }
+
+    @Test fun colderMeatAfterABreakIsANewCook() {
+        val c = cook(); c.hear(60.0); c.hear(6.0, 45)
+        assertEquals(listOf(6.0), c.state.value.points.map { it.meat })
+    }
+
+    @Test fun newMeatAfterTheProbeCooledInTheKitchenIsANewCook() {
+        val c = cook(); c.hear(60.0); c.hear(22.0, 5); c.hear(15.0, 90)
+        assertEquals(1, c.state.value.points.size)
+    }
+
+    @Test fun aFinishedCookIsForgottenAfterHours() {
+        val c = cook(); c.setGoal(60.0); now += 5_000; c.hear(60.0); c.stopAlarm()
+        now += 7 * 3_600_000L; c.tick()
+        assertNull(c.state.value.latest); assertTrue(c.state.value.points.isEmpty()); assertFalse(c.state.value.alarm.ringing)
+    }
+
+    @Test fun aRingingLostSignalIsNotForgotten() {
+        val c = cook(); c.setGoal(60.0); now += 40_000; c.hear(44.0)
+        now += 7 * 3_600_000L; c.tick(); c.tick()
+        assertTrue(c.state.value.alarm.ringing)
+    }
+
+    @Test fun aNewDayIsANewCook() {
+        val c = cook(); c.hear(40.0); c.hear(41.0, 7 * 60)
+        assertEquals(1, c.state.value.points.size)
+    }
+
+    @Test fun meatSwappedQuicklyStartsTheForecastOver() {
+        val c = cook(); c.setGoal(60.0)
+        for (i in 0..60) c.hear(30.0 + i / 2.0, 1)
+        c.hear(6.0, 1)
+        for (i in 0..6) c.hear(6.0 + i * .2, 1)
+        val s = c.state.value
+        assertEquals(6.0, s.startMeat!!, 1.0)
+        assertTrue(s.points.size > 60)      // the graph keeps everything
+        assertTrue("rate ${s.perHour}", s.perHour == null || s.perHour!! in 0..20)
+    }
+
+    @Test fun oldNumbersAreNeverLive() {
+        val c = cook(); c.hear(40.0); now += 61_000; c.tick()
+        assertTrue(c.state.value.alarm.stale); assertNull(c.state.value.ready)
+    }
+
+    @Test fun loadsTheNewestCookAndSkipsDamage() {
+        write("${now - 9_000_000}.csv", "${now - 9_000_000},50.0,100.0\n")
+        write("${now - 60_000}.csv", "${now - 60_000},20.0,90.0\n\ngarbage\n${now - 55_000},20.1,90.0\n${now - 50_000},20")
+        assertEquals(listOf(20.0, 20.1), cook().state.value.points.map { it.meat })
+    }
+
+    @Test fun yesterdaysRingingAlarmDoesNotRingToday() {
+        write("${now - 40_000_000}.csv", "${now - 40_000_000},60.0,100.0\n")
+        store.value = Alarm.Saved(goal = 60.0, reached = true, watching = true)
+        val c = cook(); now += 40_000; c.tick()
+        assertFalse(c.state.value.alarm.ringing); assertNull(c.state.value.goal)
+    }
+
+    @Test fun aFileFromTheFutureDoesNotHideTheCook() {
+        write("${now + 90_000_000}.csv", "${now + 90_000_000},50.0,100.0\n"); write("${now - 5_000}.csv", "${now - 5_000},44.0,100.0\n")
+        assertEquals(44.0, cook().state.value.latest!!.meat, 0.0)
+    }
+
+    @Test fun yesterdaysCookIsNotShown() {
+        write("${now - 80_000_000}.csv", "${now - 80_000_000},50.0,100.0\n")
+        store.value = Alarm.Saved(goal = 60.0, watching = true)
+        val c = cook(); now += 40_000; c.tick()
+        assertNull(c.state.value.latest); assertFalse(c.state.value.alarm.ringing); assertEquals(60.0, c.state.value.goal!!, 0.0)
+    }
+
+    @Test fun clockSetBackKeepsTheCook() {
+        write("${now + 3_000_000}.csv", "${now + 3_000_000},50.0,100.0\n")
+        val c = cook(); c.hear(50.1, seconds = 6)
+        assertEquals(2, c.state.value.points.size)
+        now += 61_000; c.tick(); assertTrue(c.state.value.alarm.stale)
+        assertEquals(1, folder.root.listFiles()!!.size)
+    }
+
+    @Test fun listensAsLongAsItMatters() {
+        val hours = CookFiles.LONGEST_GAP; val c = cook()
+        assertEquals(60_000L, patience(c.state.value))                                  // no target
+        c.setGoal(60.0); assertEquals(hours, patience(c.state.value)); assertFalse(needed(c.state.value))
+        now += 40_000; c.hear(44.0); assertTrue(needed(c.state.value))
+        now += 70_000; c.tick(); assertTrue(needed(c.state.value))                      // ringing
+        c.stopAlarm(); assertFalse(needed(c.state.value)); assertEquals(hours, patience(c.state.value))
+        c.hear(60.0); assertTrue(needed(c.state.value))
+        c.stopAlarm(); assertFalse(needed(c.state.value)); assertEquals(60_000L, patience(c.state.value))
+    }
+
+    @Test fun rateNeedsFiveMinutes() {
+        val c = cook(); c.hear(20.0); c.hear(20.5, 4)
+        assertNull(c.state.value.perHour)
+        c.hear(21.0, 2)
+        assertEquals(10, c.state.value.perHour)
+    }
+
+    @Test fun words() {
+        val noon = 1_800_014_400_000L.let { it - it % 86_400_000 + 43_200_000 }
+        assertEquals("14:25", soon(noon + 8_640_000, noon, ZoneOffset.UTC))
+        assertEquals("12:07", soon(noon + 440_000, noon, ZoneOffset.UTC))      // close by: to the minute
+        assertEquals("01:00 tomorrow", soon(noon + 13 * 3_600_000, noon, ZoneOffset.UTC))
+        assertEquals("60", goalText(60.0)); assertEquals("60.5", goalText(60.5))
+        assertEquals("now", ago(9_000)); assertEquals("45 s ago", ago(45_000)); assertEquals("3 min ago", ago(180_000)); assertEquals("2 h ago", ago(7_200_000))
+        val cold = List(400) { Reading(noon + it * 10_000L, 40.0 + it * .01, 50.0) }
+        assertEquals("Won't reach 66° at this heat", forecastText(cold, 66.0, noon).value)
+        assertEquals("Still learning", forecastText(cold.take(18), 66.0, noon).value)
+        assertEquals("Ready", forecastText(cold, 41.0, noon).value)
+    }
+}

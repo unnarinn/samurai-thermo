@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#121315">
+<title>Samurai Thermo</title>
+<style>
+:root {
+  color-scheme: dark;
+  --page: #121315; --surface: #1a1b1e; --ink: #e6e3de; --ink-2: #9b9ca1; --goal: #a9bccf;
+  --grid: #2b2c30; --axis: #47484d; --line: rgba(255,255,255,.08);
+  --meat: #338ced; --ambient: #e76624; --good: #0aac23; --critical: #dc3c3d;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: var(--page); color: var(--ink); font: 16px/1.45 "Segoe UI Variable Text", system-ui, -apple-system, "Segoe UI", sans-serif; }
+/* Everything fits in the window. When there is less room, the graph gets smaller first, then the dial. */
+main { max-width: 480px; min-height: 100dvh; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.label { color: var(--ink-2); font-size: 14px; }
+[hidden] { display: none !important; }
+#banner { padding: 14px 18px; border-radius: 16px; font-weight: 600; background: color-mix(in srgb, var(--critical) 28%, var(--surface)); border: 1px solid var(--critical); }
+#banner.good { background: color-mix(in srgb, var(--good) 28%, var(--surface)); border-color: var(--good); }
+#banner.calm { background: none; border-color: transparent; font-weight: 400; color: var(--ink-2); text-align: center; }
+
+.dial { position: relative; container-type: inline-size; width: min(420px, 100%, max(240px, (100dvh - 468px) * 1.086)); margin: 0 auto 14px; padding-bottom: 18px; }
+#gauge { display: block; width: 100%; overflow: visible; }
+.tick { stroke: #34353a; stroke-width: 3; stroke-linecap: round; }
+#lit .tick { stroke: var(--meat); opacity: 0; }
+#lit .tip { filter: drop-shadow(0 0 5px var(--meat)); }
+/* Runs around the ring once each time the meat gets warmer. */
+#lit.run .tick { animation: run .8s ease-out calc(var(--t) * 13ms); }
+@keyframes run { 25% { stroke: #d6eaff; } }
+/* Faint light behind the number: cool at the start, warm near the target. */
+.dial::before { content: ""; position: absolute; inset: 14% 14% 6%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, var(--halo, var(--meat)), transparent); opacity: .17; animation: breathe 5s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .1; } }
+.done { --meat: #2fb457; }
+.ping { transform-box: fill-box; transform-origin: center; animation: ping 1.5s ease-out forwards; }
+@keyframes ping { from { opacity: .5; } to { opacity: 0; transform: scale(3.4); } }
+.scale { fill: var(--ink-2); font-size: 12px; text-anchor: middle; dominant-baseline: central; }
+#ring { fill: none; stroke: transparent; stroke-width: 52; cursor: grab; touch-action: none; }
+#knob { pointer-events: none; transition: transform .25s ease-out; }
+#knob.drag { transition: none; }
+#knob circle { transition: scale .15s; }
+#knob.drag circle { scale: 1.3; }
+#knob circle { fill: var(--goal); stroke: var(--page); stroke-width: 4; }
+.read { position: absolute; inset: 0 0 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+.hero { color: color-mix(in oklab, var(--halo, var(--meat)) 24%, #f1eee9); transition: color 1s; font-size: clamp(46px, 20cqw, 80px); font-weight: 600; line-height: 1.05; letter-spacing: -.02em; }
+#togo { margin-top: 6px; }
+#ready { text-align: center; margin: 4px 0 14px; min-height: 76px; }
+#when { font-size: 24px; font-weight: 600; line-height: 1.35; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; }
+.stats > div + div { border-left: 1px solid var(--line); }
+.stat { font-size: 24px; font-weight: 600; line-height: 1.3; }
+/* Sits in the gap at the bottom of the ring. */
+.target { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 2px; pointer-events: none; }
+.target > * { pointer-events: auto; }
+.target > button { width: 48px; height: 48px; border-radius: 50%; font-size: 26px; font-weight: 300; color: var(--goal); background: none; transition: background .15s; }
+.target > button:hover { background: color-mix(in srgb, var(--goal) 9%, transparent); }
+.target > button:active { background: color-mix(in srgb, var(--goal) 17%, transparent); }
+.target > div { min-width: 72px; text-align: center; }
+.name { display: flex; align-items: center; justify-content: center; gap: 7px; height: 22px; }
+.name > * { flex: none; }
+.value { display: flex; justify-content: center; align-items: center; height: 36px; font-size: 30px; font-weight: 600; line-height: 1.15; color: var(--goal); }
+.value input:placeholder-shown + span { display: none; }
+input { width: 2.2em; field-sizing: content; min-width: 1.2ch; max-width: 4em; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: center; -moz-appearance: textfield; }
+@supports (field-sizing: content) { input { width: auto; } }
+input::placeholder { color: var(--ink-2); opacity: 1; }
+input::-webkit-inner-spin-button { display: none; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; }
+#stop { display: block; width: 100%; margin-bottom: 24px; padding: 14px; border-radius: 14px; font-weight: 600; color: var(--page); background: var(--goal); transition: transform .12s; }
+#stop:active { transform: scale(.985); }
+#stop::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 10px; border-radius: 50%; background: var(--page); animation: blink 1.2s ease-in-out infinite; }
+#clear { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border-radius: 50%; background: none; color: var(--ink-2); }
+#clear:hover { color: var(--ink); background: rgba(255,255,255,.08); }
+#clear svg { width: 12px; height: 12px; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+@keyframes blink { 50% { opacity: .3; } }
+/* The bell shows the alarm state; the same words are kept for screen readers and as its tooltip. */
+#status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+#bell { display: grid; place-items: center; width: 22px; height: 22px; color: var(--goal); }
+#bell svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#bell .slash { display: none; }
+#bell.off { color: #d9a441; }
+#bell.off .slash { display: inline; }
+:focus-visible { outline: 2px solid var(--meat); outline-offset: 3px; border-radius: 12px; }
+
+.graph { flex: 1 0 auto; display: flex; flex-direction: column; background: var(--surface); border-radius: 14px; padding: 14px 18px; }
+.legend { display: flex; gap: 20px; font-size: 14px; color: var(--ink-2); margin-bottom: 8px; }
+.key { display: inline-block; width: 16px; height: 2px; vertical-align: middle; margin-right: 6px; }
+.key.dashed { background: linear-gradient(90deg, var(--goal) 6px, transparent 6px 10px, var(--goal) 10px); }
+#plot { position: relative; flex: 1 0 110px; max-height: 420px; }
+#svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; }
+#svg text { fill: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+#tip { position: absolute; top: 8px; pointer-events: none; background: #26272b; border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; font-size: 13px; box-shadow: 0 6px 24px rgba(0,0,0,.5); white-space: nowrap; }
+#tip span { color: var(--ink-2); }
+summary { cursor: pointer; color: var(--ink-2); font-size: 14px; }
+table { border-collapse: collapse; margin-top: 12px; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 16px 4px 0; border-bottom: 1px solid var(--grid); }
+th { color: var(--ink-2); font-weight: 500; }
+
+/* Old numbers must never look live. */
+.stale #gauge, .stale .read, .stale .live { filter: grayscale(1); opacity: .4; }
+.stale .dial::before { display: none; }
+@media (prefers-reduced-motion: reduce) { * , *::before { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <div id="banner" role="alert" hidden></div>
+  <section id="now">
+    <div class="dial">
+      <svg id="gauge" viewBox="0 0 380 350" aria-hidden="true"><g id="unlit"></g><g id="lit"></g><path id="ring"/><g id="knob" style="display:none"><circle r="13"/></g></svg>
+      <div class="read"><span class="label">Meat</span><span class="hero" id="meat">–</span><span class="label" id="togo"></span></div>
+      <div class="target">
+        <button type="button" id="less" aria-label="Lower target by 1 degree">−</button>
+        <div>
+          <div class="name"><span id="bell" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 15 6 10M10 20a2.2 2.2 0 0 0 4 0"/><path class="slash" d="M4 3l16 18"/></svg></span><label class="label" for="target">Target</label><button type="button" id="clear" aria-label="Clear target" title="Clear target" hidden><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></div>
+          <div class="value"><input id="target" type="number" min="1" max="100" step="any" inputmode="decimal" placeholder="–" aria-label="Target in degrees Celsius"><span>°</span></div>
+        </div>
+        <button type="button" id="more" aria-label="Raise target by 1 degree">+</button>
+      </div>
+    </div>
+    <button type="button" id="stop" hidden>Stop alarm</button>
+    <span class="label" id="status" role="status"></span>
+    <div id="ready" aria-live="polite"><div class="label" id="readyLabel"></div><div id="when"></div><div class="label" id="range"></div></div>
+    <div class="stats">
+      <div><div class="label">Ambient</div><div class="stat live" id="ambient">–</div></div>
+      <div><div class="label">Meat, per hour</div><div class="stat live" id="rate">–</div></div>
+      <div><div class="label">Last reading</div><div class="stat" id="age">–</div></div>
+    </div>
+  </section>
+  <section class="graph" id="graph">
+    <div class="legend">
+      <span><i class="key" style="background:var(--meat)"></i>Meat</span>
+      <span><i class="key" style="background:var(--ambient)"></i>Ambient</span>
+      <span id="goalKey" hidden><i class="key dashed"></i>Target</span>
+    </div>
+    <div id="plot">
+      <svg id="svg" role="img" tabindex="0" aria-label="Meat and ambient temperature over this cook. Use the left and right arrow keys to read values."></svg>
+      <div id="tip" hidden></div>
+    </div>
+    <details><summary>Show as table</summary>
+      <table><thead><tr><th>Time</th><th>Meat °C</th><th>Ambient °C</th></tr></thead><tbody id="rows"></tbody></table>
+    </details>
+  </section>
+</main>
+<script>
+// Forecast. Heat flows from the air to the outside of the meat, then inwards to the core.
+// Moisture evaporating off the meat cools it, which causes the plateau big cuts hit.
+// Try many sizes of meat and ways of heating it, trust those that best match the last hours, and run
+// them forward from the newest reading. Every new reading corrects it. points: [unix seconds, meat C, ambient C].
+const STEAM = Array.from({ length: 1501 }, (_, i) => .61 * Math.exp(17.3 * i / 10 / (i / 10 + 237)));
+const steam = t => STEAM[t < 0 ? 0 : t > 150 ? 1500 : Math.round(t * 10)];
+function forecast(points, goal) {
+  const WAIT = 4, WINDOW = 150, HORIZON = 24 * 60, HALF_LIFE = 60;   // minutes
+  // How far off the fitted time tends to be, measured on simulated cooks.
+  // Big cuts cooked past 75 C hit the plateau, which makes it much less certain.
+  const SPREAD = goal > 75 ? [[.2, 1], [.35, 2], [.6, 3], [1, 2], [1.5, 1]] : [[.65, 1], [.83, 2], [1, 3], [1.18, 2], [1.45, 1]];
+  const end = points[points.length - 1][0], first = points.find(p => p[0] >= end - WINDOW * 60)[0], span = (end - first) / 60;
+  if (span < WAIT) return { state: "early" };
+  const STEP = span < 30 ? .5 : span < 75 ? 1 : 2, n = Math.floor(span / STEP) + 1;
+  // Average the readings around each step; fill gaps in a straight line.
+  const meat = Array(n).fill(0), air = Array(n).fill(0), count = Array(n).fill(0);
+  for (const p of points) {
+    if (p[0] < first) continue;
+    const i = Math.max(0, n - 1 - Math.round((end - p[0]) / 60 / STEP));
+    meat[i] += p[1]; air[i] += p[2]; count[i]++;
+  }
+  let prev = -1;
+  for (let i = 0; i < n; i++) if (count[i]) {
+    meat[i] /= count[i]; air[i] /= count[i];
+    for (let j = prev + 1; j < i; j++) {
+      const f = prev < 0 ? 1 : (j - prev) / (i - prev), k = prev < 0 ? i : prev;
+      meat[j] = meat[k] + (meat[i] - meat[k]) * f; air[j] = air[k] + (air[i] - air[k]) * f;
+    }
+    prev = i;
+  }
+  const now = meat[n - 1];
+  if (now >= goal) return { state: "done" };
+
+  // The less the meat has warmed so far, the closer a fit has to be.
+  const ERR = Math.min(.6, .1 + .04 * (Math.max(...meat) - Math.min(...meat)));
+  // Strong evaporation is the exception, so it needs more evidence.
+  const WET = [[0, 1], [.5, .4], [1, .2], [2, .1]];
+  const share = (dt, time) => 1 - Math.exp(-dt / time);
+  const fits = [];
+  let best = Infinity;
+  for (let a = 0; a < 12; a++) for (let b = 0; b < 17; b++) for (const f of [0, .2, .4, .7]) for (const [wet, odds] of WET) {
+    // Minutes for heat to reach the core, from 3 for thin to 200 for very thick meat. How fast the
+    // outside warms follows from that thickness and from how well the air heats, 5 to 60 W/m2K.
+    const tb = 3 * (200 / 3) ** (b / 16), ta = 190 * Math.sqrt(tb) / (5 * 12 ** (a / 11));
+    const ka = share(STEP, ta), kb = share(STEP, tb), kc = share(STEP, .3 * tb);
+    let core = meat[0], shell = core + f * (air[0] - core), inner = core + f / 2 * (air[0] - core), miss = 0;
+    for (let i = 1; i < n; i++) {
+      core += kb * (inner - core); inner += kc * (shell - inner); shell += ka * (air[i] - wet * steam(shell) - shell);
+      miss += (core - meat[i]) ** 2 * 2 ** (-(n - 1 - i) * STEP / HALF_LIFE);
+    }
+    const score = miss / (2 * ERR * ERR) * STEP / 10 - Math.log(odds);
+    best = Math.min(best, score);
+    fits.push({ ta, tb, wet, lead: shell - core, half: inner - core, score });
+  }
+  // The air may level off now or keep its recent trend for a while; allow for both.
+  const m = Math.min(n, 32 / STEP), mid = (m - 1) / 2;
+  let top = 0, bottom = 0, level = 0;
+  for (let i = 0; i < m; i++) { const v = air[n - m + i]; top += (i - mid) * v; bottom += (i - mid) ** 2; level += v / m; }
+  const slope = top / bottom / STEP, airNow = level + slope * mid * STEP;
+
+  const ends = [];
+  let total = 0;
+  for (const p of fits) {
+    const w = Math.exp(best - p.score);
+    if (w < .03) continue;
+    for (const [fade, drying] of [[0, 200], [0, 500], [30, 300], [100, 200], [100, 500]]) {
+      let core = now, shell = now + p.lead, inner = now + p.half, t = 0, dt = STEP;
+      let ka = share(dt, p.ta), kb = share(dt, p.tb), kc = share(dt, .3 * p.tb);
+      if (Math.max(core, inner, shell, airNow, airNow + slope * fade) < goal) t = HORIZON;   // never gets there
+      while (core < goal && t < HORIZON) {
+        // Far ahead, longer steps are exact enough.
+        if (dt < 8 && t >= 40 * dt) { dt *= 2; ka = share(dt, p.ta); kb = share(dt, p.tb); kc = share(dt, .3 * p.tb); }
+        t += dt;
+        core += kb * (inner - core); inner += kc * (shell - inner);
+        shell += ka * (airNow + (fade ? slope * fade * (1 - Math.exp(-t / fade)) : 0) - p.wet * Math.exp(-t / drying) * steam(shell) - shell);
+      }
+      for (const [k, part] of SPREAD) ends.push([core >= goal ? t * k : Infinity, w * part]);
+      total += w * 9;
+    }
+  }
+  ends.sort((x, y) => x[0] - y[0]);
+  const at = q => { let sum = 0; for (const [t, w] of ends) if ((sum += w) >= q * total) return end + t * 60; return Infinity; };
+  return { state: "ok", low: at(.1), mid: at(.5), high: at(.9), airNow, slope };
+}
+
+const $ = id => document.getElementById(id);
+const STALE = 60, NEW_COOK_GAP = 1800;
+let points = [], last = null, audio = null, hover = null, view = null, pinged = 0, offset = 0, down = false;
+
+const saved = localStorage.getItem("target");
+if (saved) $("target").value = saved;
+const target = () => { const v = parseFloat($("target").value); return v > 0 && v <= 100 ? v : null; };
+const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+
+// Dial: 0 to 100 °C over 270 degrees, one tick per degree.
+const CX = 190, CY = 190;
+const angle = t => (135 + t * 2.7) * Math.PI / 180;
+const at = (t, radius) => [CX + radius * Math.cos(angle(t)), CY + radius * Math.sin(angle(t))];
+const ticks = Array.from({ length: 101 }, (_, t) => {
+  const [x1, y1] = at(t, t % 10 ? 141 : 134), [x2, y2] = at(t, 157);
+  el("line", { class: "tick", x1, y1, x2, y2 }, undefined, $("unlit"));
+  return el("line", { class: "tick", style: `--t:${t}`, x1, y1, x2, y2 }, undefined, $("lit"));
+});
+for (let t = 0; t <= 100; t += 20) { const [x, y] = at(t, 178); el("text", { class: "scale", x, y }, t, $("gauge")); }
+{ const [x1, y1] = at(0, 149), [x2, y2] = at(100, 149); $("ring").setAttribute("d", `M${x1} ${y1}A149 149 0 1 1 ${x2} ${y2}`); }
+$("gauge").append($("ring"), $("knob"));
+
+let dragging = false, later = 0, lit = null;
+// Ticks brighten toward the current temperature.
+function light(temp) {
+  ticks.forEach((n, t) => {
+    n.style.opacity = t <= temp ? .35 + .65 * (temp ? t / temp : 1) ** 1.6 : 0;
+    n.classList.toggle("tip", t <= temp && t > temp - 1);
+  });
+}
+function sweep(temp) {
+  let over = false;
+  const t0 = performance.now(), step = now => {
+    if (over) return;
+    const f = Math.min(1, Math.max(0, now - t0) / 900);
+    light(f < 1 ? temp * (1 - (1 - f) ** 3) : lit);
+    if (f < 1) requestAnimationFrame(step);
+  };
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || document.hidden) light(temp); else requestAnimationFrame(step);
+  setTimeout(() => { over = true; light(lit); }, 1000);  // always end on the true value
+}
+function dragTarget(e) {
+  const box = $("gauge").getBoundingClientRect(), k = 380 / box.width;
+  const deg = Math.atan2((e.clientY - box.top) * k - CY, (e.clientX - box.left) * k - CX) * 180 / Math.PI;
+  const turn = (deg - 135 + 720) % 360;
+  $("target").value = Math.max(1, turn > 315 ? 1 : Math.min(100, Math.round(turn / 2.7)));
+  targetChanged();
+}
+$("ring").addEventListener("pointerdown", e => { dragging = true; try { $("ring").setPointerCapture(e.pointerId); } catch {} dragTarget(e); });
+$("ring").addEventListener("pointermove", e => { if (dragging) dragTarget(e); });
+["pointerup", "pointercancel"].forEach(n => $("ring").addEventListener(n, () => { dragging = false; $("knob").classList.remove("drag"); }));
+
+// A target is all the alarm needs. It rings at the target, or if a live signal is lost.
+let seen = false, reached = false, cooked = false, wasStale = null, goalBefore = null, noProbe = false, stoppedAt = null, stoppedLost = false, quietUntil = 0, ringing = false, greeted = false;
+
+function targetChanged() {
+  // Setting a target long after the signal went must not ring: there is nothing to lose.
+  if (wasStale && (goalBefore === null || stoppedAt === goalBefore || stoppedLost)) seen = false;
+  cooked = cooked && !reached;   // once reached, a new target is for the next piece of meat
+  reached = false; stoppedAt = null; quietUntil = Date.now() + 3000;  // don't ring halfway through typing or dragging
+  clearTimeout(later); later = setTimeout(ready, 150); localStorage.setItem("target", $("target").value); check(); draw(); }
+$("target").addEventListener("input", targetChanged);
+[["less", -1], ["more", 1]].forEach(([id, by]) => $(id).addEventListener("click", () => {
+  $("target").value = Math.min(100, Math.max(1, (target() ?? 60 - by) + by));
+  targetChanged();
+}));
+$("clear").addEventListener("click", () => { $("target").value = ""; targetChanged(); });
+$("stop").addEventListener("click", () => {
+  if (reached) stoppedAt = target(); else stoppedLost = true;
+  check();
+});
+// Browsers only allow sound after a click or key press. One short beep confirms it works.
+const canSound = () => audio !== null && audio.state === "running";
+async function unlock() {
+  audio = audio || new AudioContext();
+  if (!canSound()) await audio.resume();
+  if (canSound() && !greeted && target() !== null) { greeted = true; beep(1); }
+  check();
+}
+["click", "keydown"].forEach(n => addEventListener(n, unlock));
+
+function beep(times) {
+  if (!audio) return;
+  for (let i = 0; i < times; i++) {
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.35;
+    o.frequency.value = 880; g.gain.value = 0.25;
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.2);
+  }
+}
+
+// Shows the current state, and sounds the alarm on target reached OR lost signal.
+function check(serverDown = down) {
+  down = serverDown;
+  const age = last ? Date.now() / 1000 + offset - last.t : Infinity;
+  const stale = serverDown || age > STALE, goal = target();
+  // Once reached it stays reached, even if the meat dips a little again.
+  if (!stale && goal !== null && last.meat >= goal && Date.now() > quietUntil) reached = true;
+  const done = !stale && goal !== null && (reached || last.meat >= goal);
+  $("now").classList.toggle("stale", stale);
+  $("age").textContent = !last ? "–" : age < 10 ? "now" : age < 90 ? Math.round(age) + " s ago" : Math.round(age / 60) + " min ago";
+  if (!stale) { seen = true; stoppedLost = false; }
+  const finished = goal !== null && stoppedAt === goal;
+  goalBefore = goal;
+  // A stopped alarm ends the cook. Once the probe comes out, the target clears itself.
+  // One set while the meat was already past it is for the next piece, and stays.
+  if (finished && (stale ? cooked : last.meat < goal - 2)) {
+    if (cooked) { $("target").value = ""; return targetChanged(); }
+    reached = false; stoppedAt = null;
+    return check(serverDown);
+  }
+  if (!stale && goal !== null && !reached && last.meat < goal) cooked = true;
+  ringing = goal !== null && !finished && Date.now() > quietUntil && (reached || (stale && seen && !stoppedLost));
+  $("stop").hidden = !ringing;
+  $("clear").hidden = goal === null;
+  $("status").textContent = goal === null ? "Set a target and the alarm is on."
+    : !canSound() ? "Click anywhere to allow the alarm sound."
+    : finished || (stale && stoppedLost) ? "Alarm stopped."
+    : stale && !seen ? "The alarm starts once there is a signal."
+    : ringing ? "" : `Alarm set for ${goal}°. Keep this tab open.`;
+  $("bell").hidden = goal === null;
+  $("bell").title = $("status").textContent;
+  $("bell").classList.toggle("off", !canSound() || finished || (stale && (stoppedLost || !seen)));
+  gauge(goal, done, stale);
+  if (stale !== wasStale) { wasStale = stale; ready(); }   // a finish time from old numbers must not stay up
+  $("graph").hidden = !points.length;
+  const b = $("banner");
+  b.hidden = !(stale || done);
+  b.classList.toggle("good", done);
+  b.classList.toggle("calm", !last);
+  b.textContent = !last ? (serverDown ? "The recorder is not running." : noProbe ? "The base can't reach the probe. Move the base closer to the oven." : "Take the probe out of its holder and keep the base near this computer.")
+    : serverDown ? "⚠ The recorder is not running, so these numbers are old."
+    : stale && noProbe ? "⚠ The base can't reach the probe, so these numbers are old. Move the base closer to the oven."
+    : stale ? "⚠ No signal from the thermometer, so these numbers are old."
+    : done ? `✓ Target reached: the meat is at ${last.meat.toFixed(1)} °C.` : "";
+  document.title = (stale ? "⚠ " : done ? "✓ " : "") + (last ? last.meat.toFixed(1) + " °C" : "Samurai Thermo");
+}
+
+function gauge(goal, done, stale) {
+  const meat = last ? last.meat : null;
+  if (meat !== null && meat !== lit) {
+    if (lit === null) sweep(meat); else light(meat);
+    if (lit === null || meat > lit) { $("lit").classList.remove("run"); $("lit").getBoundingClientRect(); $("lit").classList.add("run"); }
+    lit = meat;
+  }
+  $("now").classList.toggle("done", done);
+  const near = goal === null || meat === null ? 0 : Math.max(0, Math.min(1, 1 - (goal - meat) / Math.max(1, goal - points[0]?.[1])));
+  $("now").style.setProperty("--halo", $("now").classList.contains("done") ? "var(--meat)" : near ? `color-mix(in oklab, var(--ambient) ${Math.round(near * 100)}%, var(--meat))` : "");
+  $("knob").style.display = goal === null ? "none" : "";
+  if (goal !== null) {
+    const [x, y] = at(goal, 149);
+    $("knob").classList.toggle("drag", dragging);
+    $("knob").style.transform = `translate(${x}px, ${y}px)`;
+  }
+  $("togo").textContent = !last ? "Looking for the thermometer" : ringing && reached ? "Target reached" : stale ? "No signal" : goal === null ? "Tap the ring to set a target"
+    : done ? "Target reached" : `${(goal - meat).toFixed(1)}° to go`;
+  // Measured change over the last 10 minutes, shown once there are 5 minutes to measure.
+  const end = points[points.length - 1], from = end && points.find(p => p[0] >= end[0] - 600);
+  const secs = end ? end[0] - from[0] : 0, rate = secs >= 300 ? Math.round((end[1] - from[1]) / secs * 3600) : null;
+  $("rate").textContent = rate === null ? "–" : (rate > 0 ? "+" : rate < 0 ? "−" : "") + Math.abs(rate) + " °C";
+}
+
+const soon = t => {
+  const step = t - Date.now() / 1000 < 1200 ? 60 : 300;   // to the minute once it's close
+  const d = new Date(Math.round(t / step) * step * 1000), days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
+  return clock(d / 1000) + (days === 1 ? " tomorrow" : days > 1 ? ` in ${days} days` : "");
+};
+// How wide the range is, compared to the time left. Narrow enough for one time, or only for a rough range?
+const width = (f, end) => f.state === "ok" && isFinite(f.high) ? (f.high - f.low) / (f.mid - end) : Infinity;
+const usable = (f, end) => width(f, end) < 1.2;
+// A rough range needs 8 minutes of cooking, or 2 hours when a plateau may still be coming.
+const rough = (f, end, goal) => width(f, end) < 2.5 && end - points[0][0] >= (goal > 75 && f.mid - end > 5400 ? 7200 : 480);
+
+function ready() {
+  const goal = target(), say = (a, b, c) => { $("readyLabel").textContent = a; $("when").textContent = b; $("range").textContent = c; };
+  if (!points.length || $("now").classList.contains("stale")) return say("", "", "");
+  if (goal === null) return say("", "", "Set a target temperature to see estimates");
+  const end = points[points.length - 1][0], f = forecast(points, goal);
+  if (f.state === "done") return say("", "Ready", "");
+  if (f.state === "early") return say("Ready around", "Still learning", "Watching how fast the meat warms");
+  // Until the middle has warmed a little, the estimate rests on guesses about the meat.
+  const warmed = points[points.length - 1][1] - Math.min(...points.map(p => p[1]));
+  if (warmed >= 3 && usable(f, end)) {
+    const old = points.filter(p => p[0] <= end - 3600), g = old.length ? forecast(old, goal) : null;
+    return say("Ready around", soon(f.mid), (goal > 75 ? "Rough guess, " : "Likely ") + `${soon(f.low)} to ${soon(f.high)}` + (g && usable(g, end - 3600) ? `. An hour ago it said ${soon(g.mid)}` : ""));
+  }
+  if (warmed >= 1 && rough(f, end, goal)) return say("Ready sometime from", `${soon(f.low)} to ${soon(f.high)}`, "Gets more exact as it cooks");
+  if (!isFinite(f.low) && f.slope < .05) return say("", `Won't reach ${goal}° at this heat`, `Ambient is ${f.airNow.toFixed(0)} °C`);
+  say("Ready around", "Too early to say", isFinite(f.low) && warmed >= 1 ? `Probably not before ${soon(f.low)}` : "");
+}
+setInterval(ready, 30000);
+
+async function poll() {
+  try {
+    const since = points.length ? points[points.length - 1][0] : 0;
+    const r = await (await fetch("/api?since=" + since)).json();
+    offset = r.now - Date.now() / 1000;
+    last = r.latest || last; noProbe = r.no_probe;
+    points.push(...r.history);
+    for (let i = points.length - 1; i > 0; i--)
+      if (points[i][0] - points[i - 1][0] > NEW_COOK_GAP) {
+        points = points.slice(i);
+        break;
+      }
+    if (last) { $("meat").textContent = last.meat.toFixed(1) + "°"; $("ambient").textContent = last.ambient.toFixed(1) + " °C"; }
+    check(false);
+    if (r.history.length) draw();
+    if (!since && points.length) ready();
+  } catch { check(true); }
+  if (ringing) beep(3);
+}
+
+function el(name, attrs, text, parent = $("svg")) {
+  const n = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const k in attrs) n.setAttribute(k, attrs[k]);
+  if (text !== undefined) n.textContent = text;
+  parent.append(n);
+  return n;
+}
+function step(range, count, options) { return options.find(s => range / s <= count) || options[options.length - 1]; }
+
+function draw() {
+  const svg = $("svg"), W = svg.clientWidth, H = svg.clientHeight, L = 40, R = 60, T = 12, B = 28;
+  svg.replaceChildren();
+  if (!points.length || !W) return;
+  const goal = target(), t0 = points[0][0], t1 = Math.max(points[points.length - 1][0], t0 + 300);
+  const all = points.flatMap(p => [p[1], p[2]]).concat(goal ?? []);
+  let hi = Math.max(...all), lo = Math.min(0, ...all);
+  const s = step(hi - lo, Math.min(6, Math.max(1.5, (H - T - B) / 30)), [5, 10, 20, 25, 50, 100]);
+  hi = Math.ceil((hi + s * 0.2) / s) * s; lo = Math.floor(lo / s) * s;
+  const x = t => L + (t - t0) / (t1 - t0) * (W - L - R), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  view = { x, y, L, R, T, B, W, H };
+  for (let v = lo; v <= hi; v += s) {
+    el("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: v === lo ? "var(--axis)" : "var(--grid)" });
+    el("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }, v + "°");
+  }
+  const ts = step(t1 - t0, Math.max(2, Math.floor((W - L - R) / 90)), [60, 120, 300, 600, 900, 1800, 3600, 7200, 14400]);
+  for (let t = Math.ceil(t0 / ts) * ts; t <= t1; t += ts) el("text", { x: x(t), y: H - 8, "text-anchor": "middle" }, clock(t));
+  $("goalKey").hidden = goal === null;
+  if (goal !== null) {
+    el("line", { x1: L, x2: W - R, y1: y(goal), y2: y(goal), stroke: "var(--goal)", "stroke-width": 1.5, "stroke-dasharray": "6 4" });
+  }
+  const end = points[points.length - 1], defs = el("defs", {});
+  [[2, "var(--ambient)", .16], [1, "var(--meat)", .3]].forEach(([k, color, o]) => {
+    const g = el("linearGradient", { id: "fade" + k, x1: 0, x2: 0, y1: 0, y2: 1 }, undefined, defs);
+    el("stop", { offset: 0, style: `stop-color:${color};stop-opacity:${o}` }, undefined, g);
+    el("stop", { offset: 1, style: `stop-color:${color};stop-opacity:0` }, undefined, g);
+  });
+  if (end[0] !== pinged) { pinged = end[0]; el("circle", { class: "ping", cx: x(end[0]), cy: y(end[1]), r: 5, fill: "var(--meat)" }); }
+  [[2, "var(--ambient)"], [1, "var(--meat)"]].forEach(([k, color]) => {
+    const d = points.map((p, i) => (i && p[0] - points[i - 1][0] <= STALE ? "L" : "M") + x(p[0]).toFixed(1) + " " + y(p[k]).toFixed(1)).join("");
+    if (!d.includes("M", 1)) el("path", { d: d + `L${x(end[0])} ${y(lo)}L${x(t0)} ${y(lo)}Z`, fill: `url(#fade${k})` });
+    el("path", { d, fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" });
+    el("circle", { cx: x(end[0]), cy: y(end[k]), r: 5, fill: color, stroke: "var(--surface)", "stroke-width": 2 });
+  });
+  if (Math.abs(y(end[1]) - y(end[2])) > 16)
+    [1, 2].forEach(k => el("text", { x: x(end[0]) + 10, y: y(end[k]) + 4 }, end[k].toFixed(1) + "°"));
+  table();
+  if (hover !== null) show(hover);
+}
+
+function table() {
+  const rows = []; let next = 0;
+  for (const p of points) if (p[0] >= next) { rows.push(p); next = p[0] + 300; }
+  if (rows[rows.length - 1] !== points[points.length - 1]) rows.push(points[points.length - 1]);
+  $("rows").replaceChildren(...rows.reverse().map(p => {
+    const tr = document.createElement("tr");
+    [clock(p[0]), p[1].toFixed(1), p[2].toFixed(1)].forEach(c => tr.insertCell().textContent = c);
+    return tr;
+  }));
+}
+
+function show(i) {
+  hover = Math.max(0, Math.min(points.length - 1, i));
+  const p = points[hover], tip = $("tip"), px = view.x(p[0]);
+  document.getElementById("cross")?.remove();
+  el("line", { id: "cross", x1: px, x2: px, y1: view.T, y2: view.H - view.B, stroke: "var(--axis)" });
+  const row = (color, value, name) => {
+    const d = document.createElement("div"), n = document.createElement("span");
+    if (color) { const k = document.createElement("i"); k.className = "key"; k.style.background = color; d.append(k); }
+    const b = document.createElement("b"); b.textContent = value + " "; n.textContent = name; d.append(b, n);
+    return d;
+  };
+  const items = [row(null, clock(p[0]), ""), row("var(--meat)", p[1].toFixed(1) + " °C", "Meat"), row("var(--ambient)", p[2].toFixed(1) + " °C", "Ambient")];
+  if (target() !== null) items.push(row(null, target() + " °C", "Target"));
+  tip.replaceChildren(...items);
+  tip.hidden = false;
+  tip.style.left = (px + 12 + tip.offsetWidth > view.W ? px - 12 - tip.offsetWidth : px + 12) + "px";
+}
+function hide() { hover = null; $("tip").hidden = true; document.getElementById("cross")?.remove(); }
+
+$("svg").addEventListener("pointermove", e => {
+  if (!points.length || !view) return;
+  const mx = e.clientX - $("svg").getBoundingClientRect().left;
+  let best = 0;
+  points.forEach((p, i) => { if (Math.abs(view.x(p[0]) - mx) < Math.abs(view.x(points[best][0]) - mx)) best = i; });
+  show(best);
+});
+$("svg").addEventListener("pointerleave", hide);
+$("svg").addEventListener("blur", hide);
+$("svg").addEventListener("keydown", e => {
+  if (!points.length || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  e.preventDefault();
+  show((hover ?? points.length - 1) + (e.key === "ArrowLeft" ? -1 : 1));
+});
+new ResizeObserver(draw).observe($("plot"));
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>

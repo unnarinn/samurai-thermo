@@ -1,0 +1,89 @@
+# Android, from https://github.com/github/gitignore
+
+# Gradle files
+.gradle/
+build/
+.kotlin/
+
+# Local configuration file (sdk path, etc)
+local.properties
+
+# Log/OS Files
+*.log
+
+# Android Studio generated files and folders
+captures/
+.externalNativeBuild/
+.cxx/
+*.aab
+*.apk
+output-metadata.json
+
+# IntelliJ
+*.iml
+.idea/
+misc.xml
+deploymentTargetDropDown.xml
+render.experimental.xml
+
+# Keystore files
+*.jks
+*.keystore
+
+# Google Services (e.g. APIs or Firebase)
+google-services.json
+
+# Android Profiling
+*.hprof
+
+# iPhone, from the Swift template in the same place
+
+# Xcode user settings
+xcuserdata/
+
+# Obj-C/Swift specific
+*.hmap
+
+# App packaging
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Playgrounds
+timeline.xctimeline
+playground.xcworkspace
+
+# Swift Package Manager
+.build/
+
+# Carthage
+Carthage/Build/
+
+# fastlane
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/**/*.png
+fastlane/test_output
+
+# This project
+
+# Signing secrets
+*.pem
+*.key
+*.p12
+
+# Local notes, and recorded readings and cooks
+local/
+data/
+
+# Python
+.venv/
+__pycache__/
+
+# Agents' files.
+/.agents
+/.claude
+AGENTS.md
+CLAUDE.md
+/orca.yaml
+/.worktreeinclude
