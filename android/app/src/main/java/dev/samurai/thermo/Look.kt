@@ -27,10 +27,10 @@ class Palette(
 )
 
 private val Day = Palette(
-    page = Color(0xFFD9E0D1), surface = Color(0xFFE6EBDF), ink = Color(0xFF243229), dim = Color(0xFF4F5F54),
+    page = Color(0xFFEFEFEC), surface = Color(0xFFF9F9F7), ink = Color(0xFF262725), dim = Color(0xFF5A5B57),
     meat = Color(0xFFC14A2C), ambient = Color(0xFF4D7C70), goal = Color(0xFF8E3420),
     done = Color(0xFF2A6A31), warn = Color(0xFF7D5200), bad = Color(0xFFB3201A),
-    off = Color(0xFFBFCAB6), grid = Color(0xFFC6D0BD), axis = Color(0xFFA5B19C),
+    off = Color(0xFFD7D7D2), grid = Color(0xFFE0E0DC), axis = Color(0xFFB9B9B3),
 )
 private val Night = Palette(
     page = Color(0xFF1C1C1B), surface = Color(0xFF252624), ink = Color(0xFFE7E7E1), dim = Color(0xFFA7A8A2),

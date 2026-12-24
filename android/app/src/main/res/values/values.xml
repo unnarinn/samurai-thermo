@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Samurai Thermo</string>
-    <color name="icon">#D9E0D1</color>
-    <color name="page">#D9E0D1</color>
+    <color name="icon">#EFEFEC</color>
+    <color name="page">#EFEFEC</color>
     <style name="App" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/page</item>
         <item name="android:windowSplashScreenBackground">@color/page</item>
