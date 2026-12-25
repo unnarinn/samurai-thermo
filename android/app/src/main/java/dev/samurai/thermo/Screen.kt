@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -141,8 +140,8 @@ fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) 
                 Box { if (picker.held) Foods(picker) }
                 Dial(s, actions.setGoal, picker) { Target(s, silent, actions, picker) { up.value } }
                 Column(
-                    Modifier.fillMaxWidth().heightIn(min = if (small) 100.dp else 120.dp).padding(vertical = if (small) 8.dp else 14.dp),
-                    Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+                    Modifier.fillMaxWidth().heightIn(min = if (small) 88.dp else 100.dp).padding(top = 4.dp, bottom = if (small) 8.dp else 16.dp),
+                    Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally,
                 ) {
                     if (s.alarm.ringing) Button("Stop alarm", Look.goal, Look.page, actions.stopAlarm)
                     Status(s, actions)
@@ -219,7 +218,6 @@ private fun Status(s: CookState, actions: Actions) {
                 else -> ""
             })
         }
-        !s.alarm.stale && s.goal == null -> Suggestions(actions)
         !s.alarm.stale -> {
             s.ready?.let { r ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -240,13 +238,6 @@ private fun Status(s: CookState, actions: Actions) {
         else -> Words("Take the probe out of the base, keep the base near your phone and force stop the Ninja app. " +
             "Push the probe in past its line, with the tip in the middle of the thickest part.", Modifier.widthIn(max = 320.dp))
     }
-}
-
-/** Common targets, only while there is none. */
-@Composable
-private fun Suggestions(actions: Actions) = FlowRow(Modifier, Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(8.dp), maxItemsInEachRow = 3) {
-    for ((name, goal) in listOf("Salmon" to 52, "Beef, lamb" to 55, "Pork" to 63, "Chicken, mince" to 75, "Brisket" to 93))
-        Words("$name $goal°", Modifier.clip(CircleShape).background(Look.surface).clickable(role = Role.Button) { actions.setGoal(goal.toDouble()) }.padding(12.dp, 9.dp), color = Look.ink)
 }
 
 @Composable
