@@ -8,7 +8,7 @@ Compared with the Ninja app, it adds:
 - Temperature history.
 - Temperatures with a decimal, like 47.2°.
 - How fast the meat is heating, in degrees per hour.
-- No account or internet needed.
+- No account needed.
 - Way simpler UI and functionality, easier to use (in my opinion).
 
 ## What it does
@@ -24,7 +24,7 @@ Compared with the Ninja app, it adds:
 - Any volume button mutes the alarm, also when the phone is locked.
 - Shows the temperature history of the whole cook as a graph. The computer version also has a table.
 - Estimates when the food will be ready.
-- Works with the app closed.
+- Works with the app closed, and without internet.
 
 ## Install
 
@@ -51,6 +51,14 @@ Stopping the alarm at the target ends the cook. To stop earlier, tap End cook in
     python -m venv .venv
     .venv/Scripts/pip install -r requirements.txt
     .venv/Scripts/python app.py
+
+## To do
+
+Support slow cooks, like brisket and pork shoulder:
+
+- Ring when the ambient temperature drops or climbs too far, for example when the coals die out.
+- Give a useful ready time through the stall, when the meat can stop warming for hours.
+- Alerts for the steps along the way, like when to wrap the meat and when it has rested.
 
 ## More
 
