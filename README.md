@@ -1,6 +1,17 @@
 # Samurai Thermo
 
-A simple Android app for the Ninja ProChef WP100 meat thermometer. It replaces the Ninja app, where you can mute the alarm in the app but not with the volume buttons.
+A simple Android app for the Ninja ProChef WP100 meat thermometer.
+
+Compared with the Ninja app, it adds:
+
+- Muting the alarm with the volume buttons.
+- Temperature history.
+- Temperatures with a decimal, like 47.2°.
+- How fast the meat is heating, in degrees per hour.
+- No account or internet needed.
+- Way simpler UI and functionality, easier to use (in my opinion).
+
+## What it does
 
 <p>
   <img src="docs/cooking.png" width="30%" alt="A cook in progress: meat at 47.2°, target 60°, ready around 18:41">
@@ -11,8 +22,9 @@ A simple Android app for the Ninja ProChef WP100 meat thermometer. It replaces t
 - Shows the meat and ambient temperature.
 - Rings when the meat reaches your target, or when the signal is lost for a minute.
 - Any volume button mutes the alarm, also when the phone is locked.
-- Shows a graph of the whole cook, and estimates when it will be ready.
-- Works with the app closed. No account or internet needed.
+- Shows the temperature history of the whole cook as a graph. The computer version also has a table.
+- Estimates when the food will be ready.
+- Works with the app closed.
 
 ## Install
 
@@ -34,7 +46,7 @@ Stopping the alarm at the target ends the cook. To stop earlier, tap End cook in
 
 ## On a computer
 
-`app.py` saves the readings to `data/readings.csv` and shows them live at http://localhost:8765. The alarm on that page only sounds while its tab is open.
+`app.py` saves the readings to `data/readings.csv` and shows them live at http://localhost:8765, as a graph and a table. The alarm on that page only sounds while its tab is open.
 
     python -m venv .venv
     .venv/Scripts/pip install -r requirements.txt
