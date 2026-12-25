@@ -1,6 +1,6 @@
 # Samurai Thermo
 
-A simple Android app for the Ninja ProChef WP100 meat thermometer. It replaces the Ninja app, which has no button to mute the alarm.
+A simple Android app for the Ninja ProChef WP100 meat thermometer. It replaces the Ninja app, where you can mute the alarm in the app but not with the volume buttons.
 
 <p>
   <img src="docs/cooking.png" width="30%" alt="A cook in progress: meat at 47.2°, target 60°, ready around 18:41">
