@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,10 +13,13 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -92,6 +96,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlin.math.PI
@@ -104,9 +109,12 @@ class Actions(
     val setGoal: (Double?) -> Unit = {},
     val stopAlarm: () -> Unit = {},
     val endCook: () -> Unit = {},
+    val carryOn: () -> Unit = {},
+    val setLimits: (Limits?) -> Unit = {},
     val allow: () -> Unit = {},
     val turnOnBluetooth: () -> Unit = {},
     val openNinja: () -> Unit = {},
+    val past: suspend () -> List<List<Reading>> = { emptyList() },
     val explain: (String) -> Unit = {},
 )
 
@@ -115,6 +123,8 @@ class Actions(
 fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) {
     val focus = LocalFocusManager.current
     var held by remember { mutableStateOf(false) }      // a finger is turning the target
+    var past by remember { mutableStateOf(false) }
+    if (past) return PastCooks(actions.past) { past = false }
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Look.page).pointerInput(Unit) { detectTapGestures { focus.clearFocus() } }
             .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)).padding(horizontal = 16.dp),
@@ -131,11 +141,14 @@ fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) 
                 ) {
                     if (s.alarm.ringing) Button("Stop alarm", Look.goal, Look.page, actions.stopAlarm)
                     Status(s, actions)
+                    if (s.goal != null && !s.alarm.finished && silent != null) Notice("$silent.", true)
+                    if (s.goal == null && s.alarm.stale) Words("Past cooks", Modifier.clip(CircleShape).clickable(role = Role.Button) { focus.clearFocus(); past = true }.padding(20.dp, 10.dp),
+                        size = 15.sp, color = Look.goal, weight = FontWeight.SemiBold)
                     if (s.goal != null && !canNotify && s.radio != Radio.NoPermission) Notice(
                         "Notifications are off, so the alarm can't show on a locked phone.", false, "Allow", actions.allow)
                 }
                 if (s.points.isNotEmpty()) {
-                    Stats(s)
+                    Stats(s, actions)
                     Graph(s.points, s.goal, s.ready?.ahead)
                 }
             },
@@ -148,7 +161,7 @@ fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) 
             val stats = parts.getOrNull(2)?.measure(free)?.takeIf { left - it.height >= 200.dp.roundToPx() }
             left -= stats?.height ?: 0
 
-            val leastGraph = 130.dp.roundToPx()
+            val leastGraph = (130.dp * fontScale).roundToPx()      // its numbers grow with the text
             val fullDial = minOf(limits.maxWidth, 420.dp.roundToPx()).let { (it / DIAL_SHAPE).toInt() }
             val withGraph = stats != null && left - gap - leastGraph >= 220.dp.roundToPx()
             val dialHeight = minOf(fullDial, if (withGraph) left - gap - leastGraph else left).coerceAtLeast(200.dp.roundToPx())
@@ -175,29 +188,60 @@ private fun Status(s: CookState, actions: Actions) {
     val focus = LocalFocusManager.current
     val endCook = { focus.clearFocus(); actions.endCook() }     // a half typed target must not come back after it
     when {
+        s.alarm.why == Why.Over -> Notice("Still in the heat, and ${degrees(last!!.meat - s.goal!!)}° over your target.", true)
+        s.alarm.why == Why.Heat -> Notice("${trouble(s)}. Your limits are ${goalText(s.alarm.limits!!.low)}° to ${goalText(s.alarm.limits.high)}°.", true)
         s.radio == Radio.NoPermission -> Notice(
             "Samurai Thermo needs permission to find nearby devices, so it can hear the thermometer.", last != null, "Allow", actions.allow)
         s.radio == Radio.Off -> Notice("Bluetooth is off.", last != null, "Turn on", actions.turnOnBluetooth)
         s.radio == Radio.Failed -> Notice("Bluetooth isn't responding. Try turning it off and on again.", last != null)
-        s.radio == Radio.NoProbe -> Notice(
-            "The base lost the probe${last?.let { ", last seen ${ago(s.now - it.time)}" } ?: ""}. Move the base closer to the oven.", last != null,
-            "End cook".takeIf { s.goal != null && s.alarm.stale }, endCook)
-        s.radio == Radio.Linking -> Words("The base is connecting to the probe")
+        s.radio == Radio.NoProbe && s.alarm.stale -> Notice(
+            "The base lost the probe${last?.let { ", last seen ${ago(s.now - it.time)}" } ?: ""}. Move the base closer to the meat.", last != null,
+            "End cook".takeIf { s.goal != null }, endCook)
+        s.radio == Radio.Linking && s.alarm.stale -> Words("The base is connecting to the probe")
         s.radio == Radio.Taken -> Notice(
-            "The Ninja app is connected to the thermometer, so Samurai Thermo can't hear it. Force stop the Ninja app.", last != null, "Open", actions.openNinja)
-        !s.alarm.stale && s.goal == null -> Words("Set a target temperature to see estimates")
-        !s.alarm.stale -> s.ready?.let { r ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (r.label.isNotEmpty()) Words(r.label)
-                Words(r.value, size = 28.sp, color = Look.ink, weight = FontWeight.SemiBold)
-                if (r.detail.isNotEmpty()) Words(r.detail)
+            "The Ninja app is connected to the thermometer, so Samurai Thermo can't hear it. Force stop the Ninja app.", last != null, "Settings", actions.openNinja)
+        s.alarm.under -> Notice("This spot is ${degrees(s.goal!! - last!!.meat)}° under your target.", false, "Carry on", actions.carryOn)
+        s.alarm.finished && !s.alarm.stale && s.peak != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Words(after(s), size = 28.sp, color = Look.ink, weight = FontWeight.SemiBold)
+            val since = s.now - s.peak.time
+            Words("It got to ${degrees(s.peak.meat)}°" + (if (since < 90_000) "" else " ${ago(since)}") + when {
+                s.note == Note.Rested -> ""
+                s.goal!! >= Alarm.TENDER -> ". Best sliced at around ${goalText(Alarm.SLICE)}°"
+                s.goal >= 63 -> ". Check another thick part too"      // one spot can be done long before the rest
+                else -> ""
+            })
+        }
+        !s.alarm.stale && s.goal == null -> Suggestions(actions)
+        !s.alarm.stale -> {
+            s.ready?.let { r ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (r.label.isNotEmpty()) Words(r.label)
+                    Words(r.value, size = 28.sp, color = Look.ink, weight = FontWeight.SemiBold)
+                    if (r.detail.isNotEmpty()) Words(r.detail)
+                    if (s.note == Note.Stalled) Words(noteText(s.note, s).run { "$first. $second" }, Modifier.widthIn(max = 340.dp).padding(top = 6.dp))
+                }
+            }
+            if (s.note == Note.Stuck) Limits.around(last!!.ambient, s.now).let { new ->
+                Notice(noteText(s.note, s).run { "$first. $second" }, false, "Use ${goalText(new.low)}–${goalText(new.high)}°") { actions.setLimits(new) }
             }
         }
-        last != null && s.goal != null -> Notice(
-            "Signal lost, last seen ${ago(s.now - last.time)}. Move your phone closer to the base.", true, "End cook", endCook)
+        last != null && s.goal != null && !s.alarm.finished -> Notice(
+            "Signal lost, last seen ${ago(s.now - last.time)}. Move your phone closer to the base." +
+                if (s.now - last.time > 5 * 60_000) " If that doesn't help, press the button on the base: red or no light means its battery is low." else "", true, "End cook", endCook)
         last != null -> Notice("No signal, last seen ${ago(s.now - last.time)}.", false)
-        else -> Words("Take the probe out of its holder, keep the base near your phone and close the Ninja app.", Modifier.widthIn(max = 300.dp))
+        else -> Words("Take the probe out of the base, keep the base near your phone and force stop the Ninja app. " +
+            "Push the probe in past its line, with the tip in the middle of the thickest part.", Modifier.widthIn(max = 320.dp))
     }
+}
+
+/** Common targets, only while there is none. */
+@Composable
+private fun Suggestions(actions: Actions) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    FlowRow(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(8.dp), maxItemsInEachRow = 3) {
+        for ((name, goal) in listOf("Salmon" to 52, "Beef, lamb" to 57, "Pork" to 63, "Chicken, mince" to 75, "Brisket" to 93))
+            Words("$name $goal°", Modifier.clip(CircleShape).background(Look.surface).clickable(role = Role.Button) { actions.setGoal(goal.toDouble()) }.padding(12.dp, 9.dp), color = Look.ink)
+    }
+    Words("Meat warms a few degrees more after you take it out. Official advice is higher for salmon, beef, lamb and pork.", Modifier.widthIn(max = 320.dp), size = 12.sp)
 }
 
 @Composable
@@ -223,11 +267,16 @@ private fun Button(text: String, fill: Color, ink: Color, onClick: () -> Unit) =
 ) { Words(text, size = 17.sp, color = ink, weight = FontWeight.SemiBold) }
 
 @Composable
-private fun Stats(s: CookState) {
+private fun Stats(s: CookState, actions: Actions) {
     val last = s.latest ?: return
+    var setting by remember { mutableStateOf(false) }
+    if (setting) LimitsDialog(s, actions) { setting = false }
     val live = if (s.alarm.stale) Look.old else Look.ink
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.Bottom) {
-        Stat("Ambient", "${degrees(last.ambient)} °C", live, Modifier.weight(1f))
+        // Limits belong to a cook, and a cook has a target.
+        val bell = if (s.goal == null || s.alarm.reached) null else if (s.alarm.limits != null) Look.goal else Look.dim
+        Stat("Ambient", "${degrees(last.ambient)} °C", live, Modifier.weight(1f).then(if (bell == null) Modifier else
+            Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Set limits", role = Role.Button) { setting = true }), bell)
         Box(Modifier.width(1.dp).fillMaxHeight().background(Look.grid))
         Stat("Meat, per hour", s.perHour?.let { (if (it > 0) "+" else if (it < 0) "−" else "") + "${kotlin.math.abs(it)} °C" } ?: "–", live, Modifier.weight(1f))
         Box(Modifier.width(1.dp).fillMaxHeight().background(Look.grid))
@@ -236,9 +285,48 @@ private fun Stats(s: CookState) {
 }
 
 @Composable
-private fun Stat(name: String, value: String, color: Color, modifier: Modifier) = Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-    Words(name)
+private fun Stat(name: String, value: String, color: Color, modifier: Modifier, bell: Color? = null) = Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Words(name)
+        if (bell != null) Image(if (bell == Look.goal) Look.bell else Look.bellOff, if (bell == Look.goal) "Limits are set" else "No limits set", Modifier.padding(start = 4.dp).size(15.dp), colorFilter = ColorFilter.tint(bell))
+    }
     Words(value, size = 20.sp, color = color, weight = FontWeight.SemiBold)
+}
+
+@Composable
+private fun LimitsDialog(s: CookState, actions: Actions, close: () -> Unit) = Dialog(close) {
+    val start = remember { s.alarm.limits ?: Limits.suggested(s.points, s.now) }
+    var low by remember { mutableStateOf(start.low) }
+    var high by remember { mutableStateOf(start.high) }
+    Column(Modifier.widthIn(max = 360.dp).background(Look.page, RoundedCornerShape(24.dp)).padding(20.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
+        Words("Ambient limits", size = 20.sp, color = Look.ink, weight = FontWeight.SemiBold)
+        Limit("Ring above", high) { high = it.coerceIn(low + 5, 350.0) }
+        Limit("Ring below", low) { low = it.coerceIn(30.0, high - 5) }
+        Words("While it heats up, it rings only if ambient falls. The sensor sits against the meat, so it reads lower than the oven.")
+        Button(if (s.alarm.limits == null) "Turn on" else "Save", Look.goal, Look.page) { actions.setLimits(Limits(low, high, s.now)); close() }
+        if (s.alarm.limits != null) Words("Turn off", Modifier.clip(CircleShape).clickable(role = Role.Button) { actions.setLimits(null); close() }.padding(24.dp, 10.dp), size = 16.sp, color = Look.goal, weight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun Limit(name: String, value: Double, onChange: (Double) -> Unit) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Words(name, Modifier.weight(1f), size = 16.sp, align = TextAlign.Start)
+    Stepper(Look.minus, "$name: 1 degree lower") { onChange(value - it) }
+    Words("${goalText(value)}°", Modifier.width(76.dp), size = 26.sp, color = Look.goal, weight = FontWeight.SemiBold)
+    Stepper(Look.plus, "$name: 1 degree higher") { onChange(value + it) }
+}
+
+/** One degree at a time, or five while it's held. */
+@Composable
+private fun Stepper(icon: ImageVector, label: String, onStep: (Int) -> Unit) {
+    val step by rememberUpdatedState(onStep)
+    val touch = remember { MutableInteractionSource() }
+    val held by touch.collectIsPressedAsState()
+    var repeated by remember { mutableStateOf(false) }
+    LaunchedEffect(held) { if (held) { repeated = false; delay(400); while (true) { repeated = true; step(5); delay(120) } } }
+    Box(Modifier.size(48.dp).clip(CircleShape).clickable(touch, LocalIndication.current, role = Role.Button) { if (!repeated) step(1) }, Alignment.Center) {
+        Image(icon, label, Modifier.size(24.dp), colorFilter = ColorFilter.tint(Look.goal))
+    }
 }
 
 /** Sits in the gap at the bottom of the ring. */

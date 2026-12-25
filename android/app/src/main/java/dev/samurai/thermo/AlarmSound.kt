@@ -1,5 +1,6 @@
 package dev.samurai.thermo
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
@@ -20,9 +21,10 @@ import android.view.KeyEvent
 
 /**
  * The phone's own alarm sound, at alarm volume, repeating until stopped.
- * [onButton] is called when a volume or headset button is pressed while it rings, in any app and with the screen off.
+ * [onButton] is called when a volume or headset button is pressed while it rings, in any app and with the screen off,
+ * with the reason it was ringing for.
  */
-class AlarmSound(private val context: Context, private val onButton: () -> Unit) {
+class AlarmSound(private val context: Context, private val onButton: (Why) -> Unit) {
     private val vibrator = context.getSystemService(VibratorManager::class.java).defaultVibrator
     private val audio = context.getSystemService(AudioManager::class.java)
     private val likeAnAlarm = AudioAttributes.Builder()
@@ -31,11 +33,16 @@ class AlarmSound(private val context: Context, private val onButton: () -> Unit)
     private var player: MediaPlayer? = null
     private var tone: ToneGenerator? = null
     private var buttons: MediaSession? = null
-    private var on = false
+    private var why: Why? = null
+    private var since = 0L
+    private val on get() = why != null
 
-    fun set(ringing: Boolean) {
-        if (ringing == on) return
-        on = ringing
+    fun set(reason: Why?) {
+        if (reason == why) return
+        val ringing = reason != null
+        val same = ringing == on
+        why = reason; since = SystemClock.elapsedRealtime()
+        if (same) return
         // Pauses music and videos. They would drown out the alarm, and get the volume buttons instead of it.
         if (ringing) audio.requestAudioFocus(focus) else audio.abandonAudioFocusRequest(focus)
         if (ringing) start() else stop()
@@ -71,9 +78,8 @@ class AlarmSound(private val context: Context, private val onButton: () -> Unit)
 
     /** Android sends these buttons to whatever is playing, so while ringing the alarm says it is, with a volume of its own. */
     private fun buttons() = MediaSession(context, "alarm").apply {
-        val start = SystemClock.elapsedRealtime()
         // A press in the first moment was meant for something else, and would stop an alarm nobody noticed.
-        fun pressed() { if (SystemClock.elapsedRealtime() - start > 700) onButton() }
+        fun pressed() { if (SystemClock.elapsedRealtime() - since > 700) why?.let(onButton) }
         setCallback(object : MediaSession.Callback() {
             override fun onMediaButtonEvent(intent: Intent): Boolean {
                 if (intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)?.action == KeyEvent.ACTION_DOWN) pressed()
@@ -91,5 +97,25 @@ class AlarmSound(private val context: Context, private val onButton: () -> Unit)
         vibrator.cancel()
         player?.release(); player = null
         tone?.release(); tone = null
+    }
+}
+
+/** Why the alarm would not be heard, or null if it will be. */
+fun silenced(context: Context): String? {
+    val n = context.getSystemService(NotificationManager::class.java)
+    val audio = context.getSystemService(AudioManager::class.java)
+    val volume = audio.getStreamVolume(AudioManager.STREAM_ALARM)
+    val muted = when (n.currentInterruptionFilter) {
+        NotificationManager.INTERRUPTION_FILTER_NONE -> true
+        NotificationManager.INTERRUPTION_FILTER_PRIORITY ->
+            n.consolidatedNotificationPolicy.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS == 0
+        else -> false
+    }
+    return when {
+        muted -> "Do Not Disturb silences the alarm"
+        volume == 0 -> "Alarm volume is at zero"
+        // Many phones don't go all the way to zero.
+        volume * 6 < audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) -> "Alarm volume is very low"
+        else -> null
     }
 }

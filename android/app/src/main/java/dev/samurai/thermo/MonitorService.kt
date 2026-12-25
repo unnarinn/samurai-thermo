@@ -1,6 +1,7 @@
 package dev.samurai.thermo
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -33,7 +34,7 @@ import kotlinx.coroutines.launch
 class MonitorService : Service() {
     private val scope = MainScope()
     private val cook by lazy { Cook.get(this) }
-    private val sound by lazy { AlarmSound(this) { cook.stopAlarm(); step() } }
+    private val sound by lazy { AlarmSound(this) { cook.stopAlarm(it); step() } }
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
     private val wakeLock by lazy {
         getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "thermo:monitor")
@@ -55,7 +56,7 @@ class MonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!allowed(this)) { stopSelf(); return START_NOT_STICKY }
         val end = intent?.action == END_COOK
-        if (intent?.action == STOP_ALARM) cook.stopAlarm()
+        if (intent?.action == STOP_ALARM) cook.stopAlarm(intent.getStringExtra(WHY)?.let(Why::valueOf))
         if (end) cook.setGoal(null)
         if (!running) {
             createChannels()
@@ -79,13 +80,15 @@ class MonitorService : Service() {
         cook.onRadio(radio, ::taken)
         cook.tick()
         val s = cook.state.value
-        sound.set(s.alarm.ringing)
+        sound.set(s.alarm.why)
         notify(s)
+        if (s.note == null) notifications.cancel(NOTE_ID)
+        else if (cook.tell(s.note)) noteText(s.note, s).let { (title, text) -> notifications.notify(NOTE_ID, plainNotification(NOTES, title, text)) }
         if (visible || needed(s)) neededAt = now
         if (s.alarm.reached) finished = true else if (cooking(s)) finished = false
         if (now - neededAt > patience(s)) {
-            if (cooking(s)) notifications.notify(ENDED_ID, endedNotification(ALARM, "Stopped listening", "There was no signal for hours. Open Samurai Thermo to listen again."))
-            else if (finished) notifications.notify(ENDED_ID, endedNotification(MONITOR, "Cook finished", "No longer listening. Set a target for the next one."))
+            if (cooking(s)) notifications.notify(ENDED_ID, plainNotification(ALARM, "Stopped listening", "There was no signal for hours. Open Samurai Thermo to listen again."))
+            else if (finished) notifications.notify(ENDED_ID, plainNotification(MONITOR, "Cook finished", "No longer listening. Set a target for the next one."))
             stopSelf()
         }
     }
@@ -99,6 +102,7 @@ class MonitorService : Service() {
         if (wokenAt == 0L || now - wokenAt > RESCAN_EVERY) {
             wokenAt = now
             wakeLock.acquire(2 * RESCAN_EVERY)
+            if (cooking(cook.state.value)) returnIfStopped()
         }
         val adapter = getSystemService(BluetoothManager::class.java)?.adapter
         if (adapter == null || !adapter.isEnabled) {
@@ -132,6 +136,12 @@ class MonitorService : Service() {
         }
     }
 
+    /** Android or the phone's battery saver can stop the app without a word. Unless this is pushed ahead in time, it starts it again. */
+    private fun returnIfStopped() = getSystemService(AlarmManager::class.java)
+        .setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 2 * RESCAN_EVERY, resume())
+
+    private fun resume() = PendingIntent.getBroadcast(this, 0, Intent(this, Resume::class.java), PendingIntent.FLAG_IMMUTABLE)
+
     private val callback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             if (failed) { failed = false; radio = Radio.On }
@@ -149,8 +159,9 @@ class MonitorService : Service() {
     override fun onDestroy() {
         scope.cancel()
         try { scanner?.stopScan(callback) } catch (_: SecurityException) {} catch (_: IllegalStateException) {}
-        sound.set(false)
+        sound.set(null)
         notifications.cancel(ALARM_ID)
+        getSystemService(AlarmManager::class.java).cancel(resume())     // stopped on purpose
         if (wakeLock.isHeld) wakeLock.release()
         super.onDestroy()
     }
@@ -162,6 +173,7 @@ class MonitorService : Service() {
         notifications.createNotificationChannel(NotificationChannel(ALARM, "Alarm", NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(null, null)   // AlarmSound plays it, at alarm volume
         })
+        notifications.createNotificationChannel(NotificationChannel(NOTES, "Steps along the way", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     private fun notify(s: CookState) {
@@ -171,10 +183,9 @@ class MonitorService : Service() {
             notifications.notify(MONITOR_ID, monitorNotification(s))
         }
         val alarm = when {
-            !s.alarm.ringing -> ""
-            s.alarm.reached -> "Target reached"
-            s.radio == Radio.NoProbe -> "The base lost the probe"
-            s.radio == Radio.Linking && shownAlarm.isNotEmpty() -> shownAlarm    // it may be over in a moment
+            s.alarm.why == null -> ""
+            s.alarm.why != Why.Lost -> trouble(s)
+            s.radio == Radio.NoProbe || s.radio == Radio.Linking -> "The base lost the probe"
             else -> "Thermometer signal lost"
         }
         // With the app open, its own Stop button is enough. The notification follows if it is closed.
@@ -186,25 +197,29 @@ class MonitorService : Service() {
     }
 
     private fun title(s: CookState) = when {
+        s.radio == Radio.Off -> "Bluetooth is off"
         s.alarm.stale && s.radio == Radio.Linking -> "Connecting to the probe"
         s.alarm.stale && s.radio == Radio.NoProbe -> "The base lost the probe" + (s.latest?.let { ", last seen ${ago(s.now - it.time)}" } ?: "")
         s.latest == null -> "Looking for the thermometer"
         s.alarm.stale -> "No signal, last seen ${ago(s.now - s.latest.time)}"
+        s.alarm.finished -> "${after(s)} ${degrees(s.latest.meat)}°"
         s.alarm.done -> "Target reached: ${degrees(s.latest.meat)}°"
         else -> "Meat ${degrees(s.latest.meat)}°"
     }
 
     private fun detail(s: CookState): String {
         val goal = s.goal ?: return "No target set"
-        val time = s.ready?.takeIf { it.label.isNotEmpty() && it.value[0].isDigit() }?.let { " · ready around ${it.value}" } ?: ""
-        return "Target ${goalText(goal)}°$time"
+        if (s.peak != null) return if (s.alarm.under) "The alarm is off. Tap to carry on" else "Highest ${degrees(s.peak.meat)}°"
+        val target = "Target ${goalText(goal)}°"
+        silenced(this)?.let { return "$target · $it" }
+        return target + (s.ready?.takeIf { it.label.isNotEmpty() && it.value[0].isDigit() }?.let { " · ${it.label.lowercase()} ${it.value}" } ?: "")
     }
 
     private fun open(): PendingIntent = PendingIntent.getActivity(
         this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
 
-    private fun action(action: String): PendingIntent =
-        PendingIntent.getService(this, 1, Intent(this, MonitorService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE)
+    private fun action(action: String, why: Why? = null): PendingIntent = PendingIntent.getService(
+        this, why?.ordinal ?: 9, Intent(this, MonitorService::class.java).setAction(action).putExtra(WHY, why?.name), PendingIntent.FLAG_IMMUTABLE)
 
     private fun Notification.Builder.button(text: String, intent: PendingIntent) = addAction(Notification.Action.Builder(null, text, intent).build())
 
@@ -214,37 +229,40 @@ class MonitorService : Service() {
         .setContentIntent(open())
         .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
         .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        .setCategory(Notification.CATEGORY_STATUS)
+        .setCategory(Notification.CATEGORY_STATUS).setVisibility(Notification.VISIBILITY_PUBLIC)    // readable without unlocking
         .apply { if (canEnd(s)) button("End cook", action(END_COOK)) }
         .build()
 
     private fun alarmNotification(title: String, s: CookState): Notification {
-        val stop = action(STOP_ALARM)
+        val stop = action(STOP_ALARM, s.alarm.why)
         return Notification.Builder(this, ALARM)
             .setSmallIcon(R.drawable.ic_dial)
             .setContentTitle(title).setContentText("Meat ${degrees(s.latest?.meat ?: 0.0)}° · ${detail(s)}")
             .setContentIntent(open()).setFullScreenIntent(open(), true)
             .setOngoing(true).setOnlyAlertOnce(true).setDeleteIntent(stop)   // swiping it away stops the alarm
-            .setCategory(Notification.CATEGORY_ALARM)
+            .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC)
             .button("Stop alarm", stop)
-            .apply { if (canEnd(s)) button("End cook", action(END_COOK)) }
+            .apply { if (s.alarm.why == Why.Lost) button("End cook", action(END_COOK)) }    // the probe may have been put away
             .build()
     }
 
-    private fun endedNotification(channel: String, title: String, text: String) = Notification.Builder(this, channel)
+    private fun plainNotification(channel: String, title: String, text: String) = Notification.Builder(this, channel)
         .setSmallIcon(R.drawable.ic_dial)
-        .setContentTitle(title).setContentText(text)
+        .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
         .setContentIntent(open()).setAutoCancel(true)
         .build()
 
     companion object {
         private const val STOP_ALARM = "dev.samurai.thermo.STOP_ALARM"
         private const val END_COOK = "dev.samurai.thermo.END_COOK"
+        private const val WHY = "why"
         private const val MONITOR = "monitor"
         private const val ALARM = "alarm"
+        private const val NOTES = "notes"
         private const val MONITOR_ID = 1
         private const val ALARM_ID = 2
         private const val ENDED_ID = 3
+        private const val NOTE_ID = 4
         private const val RESCAN_EVERY = 5 * 60_000L
 
         /** Activities on screen. An old one can stop after a new one has started. */
@@ -262,16 +280,16 @@ class MonitorService : Service() {
 /** There is a target that hasn't been reached and stopped yet. */
 private fun cooking(s: CookState) = s.goal != null && !s.alarm.finished
 
-/** At the target, stopping the alarm already ends the cook. */
-private fun canEnd(s: CookState) = cooking(s) && !s.alarm.reached
+/** At the target, stopping the alarm comes first. */
+private fun canEnd(s: CookState) = s.goal != null && s.alarm.why != Why.Target
 
-/** With the app closed, listening goes on for a live cook with a target. */
-internal fun needed(s: CookState) = s.alarm.ringing || (cooking(s) && !s.alarm.stale)
+/** With the app closed, listening goes on for a live cook with a target, and while the meat rests. */
+internal fun needed(s: CookState) = s.alarm.ringing || (s.goal != null && !s.alarm.stale)
 
 /** How long to go on when not [needed]: without a signal, as long as the cook could still be going. */
-internal fun patience(s: CookState) = if (cooking(s)) CookFiles.LONGEST_GAP else 60_000L
+internal fun patience(s: CookState) = if (cooking(s)) CookFiles.LONGEST_GAP else if (s.goal != null) Alarm.REST_GAP + 60_000 else 60_000L
 
-/** Carries on with a cook that was going when the phone restarted or the app was updated. */
+/** Carries on with a cook that was going when the phone restarted, the app was updated or something stopped it. */
 class Resume : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val s = Cook.get(context).state.value

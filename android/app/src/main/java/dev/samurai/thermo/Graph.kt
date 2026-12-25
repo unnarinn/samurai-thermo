@@ -44,7 +44,7 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 private val DEGREE_STEPS = listOf(5, 10, 20, 25, 50, 100)
-private val MINUTE_STEPS = listOf(1, 2, 5, 10, 15, 30, 60, 120, 240, 480)
+private val MINUTE_STEPS = listOf(1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 480)
 
 @Composable
 fun Graph(points: List<Reading>, goal: Double?, forecast: Ahead?, modifier: Modifier = Modifier) {

@@ -131,7 +131,8 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, steady: Boolean, modifier: Modi
     val search = if (searching) rememberInfiniteTransition("search").animateFloat(
         0f, 1f, infiniteRepeatable(tween(2600, easing = LinearEasing)), "search") else null
 
-    val lit by animateColorAsState(if (!live) Look.dim else if (s.alarm.done) Look.done else Look.meat, tween(600), "lit")
+    val done = s.alarm.done && !s.alarm.under
+    val lit by animateColorAsState(if (!live) Look.dim else if (done) Look.done else Look.meat, tween(600), "lit")
     var dragging by remember { mutableStateOf(false) }
     val knob by key(s.goal == null) {   // a new marker appears in place
         animateFloatAsState(s.goal?.toFloat() ?: 0f, if (dragging) snap() else tween(250), label = "knob")
@@ -228,7 +229,7 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, steady: Boolean, modifier: Modi
                     if (meat == null) "–" else "${degrees(meat.toDouble())}°",
                     silent.padding(start = if (meat == null) 0.dp else unit * 16),   // the degree sign shouldn't push the number off center
                     size = size(80), weight = FontWeight.Medium, tight = true,
-                    color = if (!live) Look.old else if (s.alarm.done) lit else Look.ink,
+                    color = if (!live) Look.old else if (done) lit else Look.ink,
                 )
                 Words(
                     when {
@@ -237,11 +238,11 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, steady: Boolean, modifier: Modi
                         searching -> "Looking for the thermometer"
                         meat == null || !live -> if (s.radio == Radio.NoProbe) "Probe lost" else "No signal"
                         s.goal == null -> "Tap the ring to set a target"
-                        s.alarm.done -> "Target reached"
+                        done -> "Target reached"
                         else -> "${degrees(s.goal - meat)}° to go"
                     },
                     // Read out what matters, not every change of the temperature.
-                    if (!live || s.alarm.done) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
+                    if (!live || done) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
                     size = size(15),
                 )
             }

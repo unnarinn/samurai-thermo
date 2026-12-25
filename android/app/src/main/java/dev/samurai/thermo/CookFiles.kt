@@ -9,29 +9,32 @@ class CookFiles(private val dir: File) {
     private val writer = Executors.newSingleThreadExecutor()
     private var continued: Pair<Long, File>? = null     // start of the loaded cook, and its newest file
 
+    private fun start(f: File) = f.nameWithoutExtension.toLongOrNull() ?: 0
+    private fun read(f: File) = runCatching { f.readLines() }.getOrDefault(emptyList()).mapNotNull(::parse)
+
+    /** The cooks in these files, oldest first, each with the files it is in. */
+    private fun cooks(wanted: (File) -> Boolean): List<Pair<List<Reading>, List<File>>> {
+        val cooks = ArrayList<Pair<List<Reading>, List<File>>>()
+        for (f in dir.listFiles { f -> f.extension == "csv" && wanted(f) }.orEmpty().sortedBy(::start)) {
+            val points = read(f).ifEmpty { null } ?: continue
+            val last = cooks.lastOrNull()
+            // Going back in time, the phone's clock was set back between them.
+            if (last == null || points.first().time < last.first.last().time || isNewCook(last.first, points.first())) cooks += points to listOf(f)
+            else cooks[cooks.lastIndex] = last.first + points to last.second + f
+        }
+        return cooks
+    }
+
+    /** Every cook, newest first. Without the times the probe was only out of the base. */
+    fun past(): List<List<Reading>> = cooks { true }.map { it.first }
+        .filter { c -> c.last().time - c.first().time >= 10 * 60_000 && c.maxOf { it.meat } - c.minOf { it.meat } >= 10 }.reversed()
+
     /** The newest cook, unless it is too old to still be going. */
     fun loadCurrent(now: Long): List<Reading> {
-        fun start(f: File) = f.nameWithoutExtension.toLongOrNull() ?: 0
-        // A file from the future was written while the phone's clock was wrong.
-        val files = dir.listFiles { f -> f.extension == "csv" && start(f) <= now + LONGEST_GAP }.orEmpty().sortedByDescending(::start)
-        fun read(f: File) = runCatching { f.readLines() }.getOrDefault(emptyList()).mapNotNull(::parse)
-        val parts = ArrayList<Pair<File, List<Reading>>>()      // newest first, up to the first long gap
-        for (f in files) {
-            val points = read(f).ifEmpty { null } ?: continue
-            val gap = (parts.lastOrNull()?.second?.first()?.time ?: now) - points.last().time
-            if (if (parts.isEmpty()) abs(gap) > LONGEST_GAP else gap !in 0..LONGEST_GAP) break
-            parts += f to points
-        }
-        // Then forward again, to tell a new piece of meat from the same one the way a running cook does.
-        var cook = emptyList<Reading>()
-        val from = ArrayList<File>()
-        for ((f, points) in parts.asReversed()) {
-            if (cook.isNotEmpty() && isNewCook(cook, points.first())) { cook = emptyList(); from.clear() }
-            cook = cook + points
-            from += f
-        }
-        if (cook.isEmpty()) return cook
+        // No cook began more than three days ago. A file from the future was written while the phone's clock was wrong.
+        val (cook, from) = cooks { start(it) in now - 72 * 3_600_000L..now + LONGEST_GAP }.lastOrNull() ?: return emptyList()
         val ahead = cook.last().time - now
+        if (abs(ahead) > LONGEST_GAP) return emptyList()
         if (ahead <= 0) {
             continued = cook.first().time to from.last()
             return cook

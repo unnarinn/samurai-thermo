@@ -17,15 +17,45 @@ With the probe in its case, the base stops broadcasting. Neither the base nor th
 
 ## The forecast
 
-It tries many sizes of meat and ways of heating it (air to surface to core, with some loss to evaporation), keeps those that fit the last two and a half hours best, and runs them forward. The range shows how much they disagree.
+A small neural network looks at how the meat has warmed so far and gives a time and a range. It learned from 9,000 made-up cooks and 187 recorded curves from 156 cooks, from steaks to 20-hour briskets. The numbers it learned are in `forecast.txt`, which the app and the web page share.
 
-It starts after 4 minutes. Quick cooks usually get a time within 10 minutes. In a slow roast the middle hardly warms at first, so expect a rough range or "Too early to say" for the first 20 to 40 minutes. Big cuts cooked past 75 °C often stall for hours, so those times stay rough.
+How far off it was through the whole cook, on recorded cooks it had not learned from:
 
-It was tuned on simulated cooks and checked against one real one.
+| | Typically | Four times out of five within |
+|---|---|---|
+| Slow cooks | 31% of the time left | 66% |
+| Roasts | 19% | 48% |
+| Quick cooks | 22% | 40% |
+
+So with four hours left in a slow cook, expect it to be more than an hour off, and sometimes nearly three. In a roast with one hour left it is typically about ten minutes off. The range holds about four times out of five.
+
+If the range is wide, the app says "Very roughly" instead of "Ready around". For targets of 80° and up it always does until the last 10 degrees, because a large cut can stop warming for hours just when it looks nearly done.
+
+It starts after 3 minutes, but says "Too early to say" until the middle of the meat has warmed by a degree. While the meat is cooling down it gives no time. It cannot tell that the oven is too cool to ever get there.
+
+It does not look at the ambient temperature. The sensor sits in the handle, against the meat, and reads far below the oven: 75° in an oven at 100° in one cook. Using it made the forecast worse on that cook and hardly better on others.
+
+[forecast/train](../forecast/train) has the code that trains it. The recorded cooks are not included, because most were shared without a licence.
+
+## Ambient limits
+
+Nothing rings unless you set limits.
+
+- On the way up to the lower limit, rising is fine. Falling 3° below the highest point for 15 minutes rings. If it levels off below the limit you get a notification, once.
+- After it has reached the lower limit, 15 minutes below it rings.
+- Five minutes above the upper limit rings, or more than 15° above it at once.
+- It stays quiet while the temperature is on its way back. Stop gives at least half an hour of peace.
+- A new piece of meat starts from the beginning.
+
+## Lost signal
+
+It rings after a tenth of the time left, at least 1 minute and at most 10. If you stop it and the signal stays away, it rings again after 15 minutes. Stop it a second time and it stays quiet until the signal has been back.
 
 ## After the target
 
-Stopping the alarm at the target ends the cook. Once the meat reading falls 2° below the target, or the signal goes, the target clears itself. If you only moved the probe, set the target again.
+The alarm rings until you stop it. Then the app follows the meat while it rests, and shows how hot it got. It rings once more if the meat is still in the heat 10 minutes later and 3° over the target.
+
+The target clears itself when the meat has cooled, or when the probe comes out of it or is put away. You can still push it into another spot: if that one isn't done, tap Carry on and it rings again at the target. Raising the target also carries on with the same cook.
 
 ## Trying it without a thermometer
 

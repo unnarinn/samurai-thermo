@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Runnable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -44,6 +45,16 @@ class CookTest {
     @Test fun outOfRangeForAnHourKeepsTheCook() {
         val c = cook(); c.hear(40.0); c.hear(44.0, 65)
         assertEquals(2, c.state.value.points.size)
+    }
+
+    @Test fun pastCooksAreWhole() {
+        fun file(start: Long, from: Double, minutes: Int) = write("$start.csv", (0..minutes).joinToString("") { "${start + it * 60_000L},${from + it},100.0\n" })
+        val hour = 3_600_000L
+        file(now - 90 * hour, 10.0, 40); file(now - 89 * hour, 52.0, 10)      // one cook, with the phone out of range for a while
+        file(now - 50 * hour, 20.0, 5)                                         // the probe was only out of its holder
+        file(now - 30 * hour, 5.0, 50); file(now - hour / 2, 5.0, 25)
+        val c = cook()
+        assertEquals(listOf(30.0, 55.0, 62.0), kotlinx.coroutines.runBlocking { c.past() }.map { p -> p.maxOf { it.meat } })
     }
 
     @Test fun colderMeatAfterABreakIsANewCook() {
@@ -152,7 +163,31 @@ class CookTest {
         for (i in 0..6) c.hear(6.0 + i * .2, 1)
         val s = c.state.value
         assertTrue(s.points.size > 60)      // the graph keeps everything
-        assertTrue("rate ${s.perHour}", s.perHour == null || s.perHour!! in 0..20)
+        assertTrue("rate ${s.perHour}", s.perHour == null || s.perHour in 0..20)
+    }
+
+    @Test fun movingTheProbeTwiceLeavesOutBothTimes() {
+        val c = cook(); repeat(5) { c.hear(50.0, 1) }
+        repeat(2) { repeat(3) { c.hear(23.0, 0, 30) }; repeat(8) { c.hear(50.0, 0, 30) } }
+        for (i in 0..20) { c.hear(50.0, 0, 30); assertEquals(0, c.state.value.perHour ?: 0) }
+    }
+
+    @Test fun aSpotThatIsntDoneIsNotRested() {
+        for (ambient in listOf(100.0, 45.0)) {      // checked in the oven, or with the tray on the counter
+            val c = cook(); c.setGoal(75.0); c.setLimits(Limits(80.0, 120.0, now)); now += 5_000
+            c.go(70.0, 75.2, 10.0, 100.0); c.stopAlarm(); c.go(75.2, 76.0, 1.0, ambient); assertFalse(c.state.value.alarm.under)
+            c.go(76.0, 68.0, .3, ambient); c.go(68.0, 67.5, 20.0, ambient)
+            c.state.value.run { assertTrue(alarm.under); assertEquals("Not done here", after(this)); assertNull(note) }
+            c.carryOn(); c.go(67.5, 74.9, 10.0, 100.0)
+            c.state.value.run { assertFalse(alarm.done); assertFalse(alarm.ringing); assertEquals(75.0, goal!!, 0.0); assertNotNull(alarm.limits) }
+            c.go(74.9, 75.0, .1, 100.0); assertEquals(Why.Target, c.state.value.alarm.why)
+        }
+    }
+
+    @Test fun meatThatCoolsHasNotMoved() {
+        val c = cook(); c.setGoal(55.0); now += 5_000; c.go(40.0, 55.0, 10.0, 90.0); c.stopAlarm()
+        c.go(55.0, 57.0, 4.0, 60.0); c.go(57.0, 53.1, 6.0, 58.0); assertEquals(55.0, c.state.value.goal!!, 0.0)
+        c.go(53.1, 52.0, 2.0, 57.0); assertNull(c.state.value.goal)
     }
 
     @Test fun oldNumbersAreNeverLive() {
@@ -259,7 +294,9 @@ class CookTest {
         now += 70_000; c.tick(); assertTrue(needed(c.state.value))                      // ringing
         c.stopAlarm(); assertFalse(needed(c.state.value)); assertEquals(hours, patience(c.state.value))
         c.hear(60.0); assertTrue(needed(c.state.value))
-        c.stopAlarm(); assertFalse(needed(c.state.value)); assertEquals(60_000L, patience(c.state.value))
+        c.stopAlarm(); assertTrue(needed(c.state.value))                                // resting
+        now += 70_000; c.tick(); assertFalse(needed(c.state.value))
+        now += 600_000; c.tick(); assertNull(c.state.value.goal); assertEquals(60_000L, patience(c.state.value))
     }
 
     @Test fun rateNeedsFiveMinutes() {
@@ -277,8 +314,84 @@ class CookTest {
         assertEquals("60", goalText(60.0)); assertEquals("60.5", goalText(60.5))
         assertEquals("now", ago(9_000)); assertEquals("45 s ago", ago(45_000)); assertEquals("3 min ago", ago(180_000)); assertEquals("2 h ago", ago(7_200_000))
         val cold = List(400) { Reading(noon + it * 10_000L, 40.0 + it * .01, 50.0) }
-        assertEquals("Won't reach 66° at this heat", forecastText(cold, 66.0, noon).value)
-        assertEquals("Still learning", forecastText(cold.take(18), 66.0, noon).value)
+        assertEquals("55 min", lasted(3_300_000)); assertEquals("6 h 5 min", lasted(21_900_000))
+        assertEquals("Too early to say", forecastText(cold.take(18), 66.0, noon).value)
         assertEquals("Ready", forecastText(cold, 41.0, noon).value)
+        val counter = List(120) { Reading(noon + it * 10_000L, if (it < 60) 20 + it * .5 else 50 - (it - 60) * .05, 40.0) }     // a steak that was taken out
+        assertEquals("Not warming", forecastText(counter, 55.0, noon + 1_200_000).value)
+        assertEquals(20.0 + 59 * .5, highest(counter.take(60) + List(4) { Reading(noon + 600_000 + it * 10_000L, 71.0, 40.0) }), .01)     // rinsed under the tap
+        val still = List(60) { Reading(noon + it * 10_000L, 8.0, 90.0) }
+        assertEquals("Too early to say", forecastText(still, 66.0, noon + 600_000).value)
+        val probe = List(40) { Reading(noon + it * 10_000L, 15 + 6 * Math.exp(-it / 5.0), 60.0) }     // at room temperature, into colder meat
+        assertEquals("Too early to say", forecastText(probe, 57.0, noon + 400_000).value)
+        val brisket = List(1500) { Reading(noon + it * 10_000L, 5 + it * .04, 90.0) }
+        assertEquals("Very roughly", forecastText(brisket, 80.0, noon + 15_000_000).label)      // it can still stall
+        assertEquals("Ready around", forecastText(brisket, 70.0, noon + 15_000_000).label)
+        fun label(n: Int, held: Boolean) = forecastText(brisket.take(n), 70.0, brisket[n - 1].time, held).label
+        assertTrue((100..1500 step 20).any { label(it, false) == "Very roughly" && label(it, true) == "Ready around" })     // it doesn't flip back and forth
+        assertEquals("Very roughly", forecastText(cold, 66.0, noon + 4_000_000).label)      // barely warmer than the meat: no exact time
+    }
+
+    private fun cook(goal: Double) = cook().apply { setGoal(goal); now += 5_000 }
+
+    /** From [a] to [b] degrees in so many minutes, a reading every 5 seconds. Returns the notes that were told. */
+    private fun Cook.go(a: Double, b: Double, minutes: Double, ambient: Double = 90.0): List<Note> {
+        val told = ArrayList<Note>()
+        val n = (minutes * 12).toInt()
+        for (i in 1..n) {
+            now += 5_000
+            onReading(Reading(now, Math.round((a + (b - a) * i / n) * 10) / 10.0, ambient)); tick()
+            state.value.note?.let { if (tell(it)) told += it }
+        }
+        return told
+    }
+    private val Cook.s get() = state.value
+
+    @Test fun aStallIsToldOnce() {
+        val c = cook(95.0)
+        assertEquals(emptyList<Note>(), c.go(5.0, 66.0, 240.0)); assertEquals(listOf(Note.Stalled), c.go(66.0, 67.0, 90.0))
+        assertEquals(Note.Stalled, c.s.note); assertEquals(emptyList<Note>(), c.go(67.0, 95.0, 300.0)); assertNull(c.s.note)
+    }
+
+    @Test fun noTalkOfWrappingForSmallerThings() {
+        val c = cook(74.0)
+        assertEquals(emptyList<Note>(), c.go(5.0, 66.0, 150.0) + c.go(66.0, 66.5, 90.0))
+    }
+
+    @Test fun aRoastHasRestedWhenItStopsRising() {
+        val c = cook(55.0); c.go(5.0, 55.0, 80.0); assertEquals(Why.Target, c.s.alarm.why); c.stopAlarm()
+        assertEquals(emptyList<Note>(), c.go(55.0, 59.0, 12.0, 28.0)); assertEquals(59.0, c.s.peak!!.meat, .01)
+        assertEquals(listOf(Note.Rested), c.go(59.0, 57.0, 12.0, 26.0)); assertFalse(c.s.alarm.ringing)
+        c.go(57.0, 52.0, 30.0, 25.0); assertNull(c.s.goal)
+    }
+
+    @Test fun aBrisketHasRestedAt65() {
+        val c = cook(95.0); c.go(60.0, 95.0, 300.0); c.stopAlarm()
+        assertEquals(emptyList<Note>(), c.go(95.0, 66.0, 200.0, 40.0)); assertEquals(listOf(Note.Rested), c.go(66.0, 64.0, 20.0, 40.0))
+    }
+
+    @Test fun pullingTheProbeIsNotResting() {
+        val c = cook(55.0); c.go(5.0, 55.0, 80.0); c.stopAlarm()
+        assertEquals(emptyList<Note>(), c.go(55.0, 25.0, 1.5, 24.0)); assertNull(c.s.goal)
+    }
+
+    @Test fun theSameMeatAfterWrappingKeepsItsHistory() {
+        val c = cook(95.0); c.go(5.0, 70.0, 300.0)
+        c.go(70.0, 24.0, 1.0, 23.0); c.go(24.0, 24.0, 8.0, 22.0); c.go(24.0, 69.0, .5, 50.0); c.go(69.0, 71.0, 15.0)
+        assertTrue("rate ${c.s.perHour}", c.s.perHour!! in 0..20)
+        while (folder.root.listFiles()!!.sumOf { it.readLines().size } < c.s.points.size) Thread.sleep(100)
+        val again = cook()      // and over a restart
+        assertEquals(c.s.perHour, again.s.perHour)
+    }
+
+    @Test fun aSecondSteakIsNotTheFirst() {
+        val c = cook(55.0); c.go(5.0, 54.0, 10.0); c.go(54.0, 20.0, 1.0, 25.0); c.go(20.0, 6.0, .5, 25.0)
+        c.go(6.0, 52.0, 9.0)
+        assertTrue("rate ${c.s.perHour}", c.s.perHour!! > 200)
+    }
+
+    @Test fun oneTouchOfTheGrateIsNotTheTarget() {
+        val c = cook(93.0); c.go(60.0, 73.0, 60.0); c.go(94.0, 94.0, 5.0 / 60); assertFalse(c.s.alarm.ringing)
+        c.go(73.0, 74.0, 10.0); assertFalse(c.s.alarm.ringing)
     }
 }

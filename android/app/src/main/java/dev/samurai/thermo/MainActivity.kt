@@ -7,7 +7,6 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
@@ -54,8 +53,6 @@ class MainActivity : ComponentActivity() {
         Look.night = resources.configuration.isNightModeActive
         val bars = if (Look.night) SystemBarStyle.dark(Color.TRANSPARENT) else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         enableEdgeToEdge(bars, bars)
-        val audio = getSystemService(AudioManager::class.java)
-        val notifications = getSystemService(NotificationManager::class.java)
         val actions = Actions(
             setGoal = { cook.setGoal(it) },
             stopAlarm = { stoppedAt = SystemClock.elapsedRealtime(); cook.stopAlarm(); if (MonitorService.allowed(this)) MonitorService.start(this) },
@@ -63,20 +60,17 @@ class MainActivity : ComponentActivity() {
                 // This button moves to where Stop alarm was, so a double tap there must not end the cook.
                 if (SystemClock.elapsedRealtime() - stoppedAt > 1000) { cook.setGoal(null); if (MonitorService.allowed(this)) MonitorService.start(this) }
             },
+            carryOn = cook::carryOn, setLimits = cook::setLimits,
             allow = { openSettingsIfRefused = !mayAskAgain(); ask() },
             turnOnBluetooth = { enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) },
+            past = cook::past,
             openNinja = { openSettings("com.sharkninja.ninja.connected.kitchen") },
             explain = { Toast.makeText(this, it, Toast.LENGTH_LONG).show() },
         )
         setContent {
             val state by cook.state.collectAsState()
-            val silent = when {
-                silencedByDoNotDisturb(notifications) -> "Do Not Disturb is silencing alarms, so the alarm can't be heard"
-                audio.getStreamVolume(AudioManager.STREAM_ALARM) == 0 -> "Your phone's alarm volume is at zero, so the alarm can't be heard"
-                else -> null
-            }
             CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(Look.goal, Look.goal.copy(alpha = .3f))) {
-                Screen(state, silent, canNotify, actions)
+                Screen(state, silenced(this), canNotify, actions)
             }
         }
         // Not from the screen's own code, which is paused while the phone is locked.
@@ -95,13 +89,6 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         MonitorService.started--
         super.onStop()
-    }
-
-    private fun silencedByDoNotDisturb(n: NotificationManager) = when (n.currentInterruptionFilter) {
-        NotificationManager.INTERRUPTION_FILTER_NONE -> true
-        NotificationManager.INTERRUPTION_FILTER_PRIORITY ->
-            n.consolidatedNotificationPolicy.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS == 0
-        else -> false
     }
 
     private fun openSettings(app: String) = try {

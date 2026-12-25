@@ -14,16 +14,18 @@ Compared with the Ninja app, it adds:
 ## What it does
 
 <p>
-  <img src="docs/cooking.png" width="30%" alt="A cook in progress: meat at 47.2°, target 60°, ready around 18:41">
-  <img src="docs/alarm.png" width="30%" alt="Target reached at 60.1°, with a big Stop alarm button">
+  <img src="docs/cooking.png" width="30%" alt="A cook in progress: meat at 47.2°, target 60°, ready around 18:31">
+  <img src="docs/alarm.png" width="30%" alt="Target reached at 60.0°, with a big Stop alarm button">
   <img src="docs/dark.png" width="30%" alt="The same cook in dark mode">
 </p>
 
 - Shows the meat and ambient temperature.
-- Rings when the meat reaches your target, or when the signal is lost for a minute.
+- Rings when the meat reaches your target, or when the signal is lost.
+- Rings when the ambient temperature drops or climbs too far, if you set limits for it.
 - Any volume button mutes the alarm, also when the phone is locked.
-- Shows the temperature history of the whole cook as a graph. The computer version also has a table.
-- Estimates when the food will be ready.
+- Shows the temperature history of the whole cook as a graph, and keeps past cooks. The computer version also has a table.
+- Estimates when the food will be ready, also in slow cooks where the meat stops warming for hours.
+- Tells you when a large cut has stopped warming, which is when wrapping it helps, and when the meat has rested.
 - Works with the app closed, and without internet.
 
 ## Install
@@ -38,27 +40,20 @@ On a Samsung phone, also add Samurai Thermo to Settings > Battery > Background u
 ## Use
 
 1. Force stop the Ninja app. While it is connected, the thermometer doesn't send anything to other apps.
-2. Take the probe out of its case and open Samurai Thermo.
-3. Set a target: tap the ring, use − and +, or type it.
-4. When it rings, press a volume button or tap Stop alarm. The power button doesn't mute it.
+2. Take the probe out of the base and open Samurai Thermo.
+3. Set a target: tap the ring, use − and +, type it, or pick one of the suggestions.
+4. If you want to be warned about the oven, tap Ambient and set limits.
+5. When it rings, press a volume button or tap Stop alarm. The power button doesn't mute it.
 
-Stopping the alarm at the target ends the cook. To stop earlier, tap End cook in the notification or in the signal lost message. The readings stay saved.
+After the target, the app follows the meat while it rests, until the probe comes out. To stop earlier, tap End cook in the notification or in the signal lost message. The list of past cooks shows when the thermometer has been put away.
 
 ## On a computer
 
-`app.py` saves the readings to `data/readings.csv` and shows them live at http://localhost:8765, as a graph and a table. The alarm on that page only sounds while its tab is open.
+`app.py` saves the readings to `data/readings.csv` and shows them live at http://localhost:8765, as a graph and a table. The alarm on that page only sounds while its tab is open, and it has no ambient limits or past cooks.
 
     python -m venv .venv
     .venv/Scripts/pip install -r requirements.txt
     .venv/Scripts/python app.py
-
-## To do
-
-Support slow cooks, like brisket and pork shoulder:
-
-- Ring when the ambient temperature drops or climbs too far, for example when the coals die out.
-- Give a useful ready time through the stall, when the meat can stop warming for hours.
-- Alerts for the steps along the way, like when to wrap the meat and when it has rested.
 
 ## More
 

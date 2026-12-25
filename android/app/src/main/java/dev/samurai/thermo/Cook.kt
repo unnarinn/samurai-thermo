@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.SystemClock
 import java.io.File
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,7 +24,7 @@ import kotlinx.coroutines.withContext
 enum class Radio { NoPermission, Off, On, Failed, Taken, NoProbe, Linking }
 
 /** What the forecast has to say, ready to show. */
-data class Ready(val label: String, val value: String, val detail: String, val ahead: Ahead? = null)
+data class Ready(val label: String, val value: String, val detail: String, val ahead: Ahead? = null, val soonest: Long? = null)
 
 /** How the meat is expected to warm from here to the target, and when it could get there. */
 data class Ahead(val path: List<Pair<Long, Double>>, val low: Long, val high: Long, val time: String)
@@ -37,6 +38,8 @@ data class CookState(
     val alarm: Alarm.Status = Alarm.Status(),
     val perHour: Int? = null,
     val ready: Ready? = null,
+    val note: Note? = null,         // worth knowing right now
+    val peak: Reading? = null,      // while it rests: the highest it got
 )
 
 /**
@@ -59,7 +62,9 @@ class Cook(
 ) {
     private var points = files.loadCurrent(clock())
     private var latest = points.lastOrNull()
-    private var pieceStart = 0L     // when the current piece of meat went in, if it replaced a warmer one
+    private var piece = ArrayList<Reading>()     // the points in the meat that is on now
+    private var old: List<Reading>? = null      // ... and in the meat the probe came out of, as it may go back into it
+    private var odd = false         // the newest reading jumped
     private var radio = Radio.On
     private var heardAt = 0L        // the base's last packet, with or without a reading
     private var noProbe = false     // that one had none
@@ -75,8 +80,8 @@ class Cook(
     init {
         val saved = store.load()
         // Without a recent cook there is no signal to lose. Otherwise give the scanner time to hear it again.
-        alarm = Alarm(if (points.isNotEmpty()) saved else if (saved.reached) Alarm.Saved() else saved.copy(watching = false), clock() + RESTART_GRACE)
-        points.indices.forEach { noticeNewPiece(points, it) }
+        alarm = Alarm(if (points.isNotEmpty()) saved else if (saved.reached) Alarm.Saved() else saved.copy(watching = false, limits = saved.limits?.afresh(clock())), clock() + RESTART_GRACE)
+        points.indices.forEach { noticeNewPiece(points.subList(0, it), points[it]) }
         _state = MutableStateFlow(CookState(clock()))
         state = _state.asStateFlow()
         publish()
@@ -94,25 +99,33 @@ class Cook(
     fun onReading(r: Reading) {
         val first = latest == null
         latest = r
+        odd = jumped(points, r, 30_000)
         heardAt = clock(); noProbe = false; linkBy = 0
         if (points.isNotEmpty() && CookFiles.isNewCook(points, r)) forgetCook()
         if (points.isEmpty() || r.time - points.last().time >= SAVE_EVERY) {
+            if (noticeNewPiece(points, r)) { ready = null; forecastAt = 0; alarm.newPiece(clock()) }
             points = points + r
             files.append(points.first().time, r)
-            if (noticeNewPiece(points, points.lastIndex)) { ready = null; forecastAt = 0 }
         }
         if (first) tick()
     }
 
-    /** A sharp drop means the probe moved to other meat. The forecast must not learn from the old one. */
-    private fun noticeNewPiece(points: List<Reading>, i: Int): Boolean {
-        val r = points[i]
-        var k = i - 1
-        while (k >= 0 && r.time - points[k].time <= 300_000) {
-            if (points[k].meat >= r.meat + 10) { pieceStart = r.time; return true }
-            k--
+    /**
+     * A sharp drop means the probe came out. The forecast must not learn from the old meat, unless the probe goes back
+     * into it, as it does after wrapping: then only the time outside is left out.
+     */
+    private fun noticeNewPiece(points: List<Reading>, r: Reading): Boolean {
+        if (old != null && r.time - old!!.last().time > 45 * 60_000) old = null
+        val from = old
+        if (from != null && jumped(points, r)) {     // it went back in
+            if (abs(r.meat - from.last().meat) < 5) { piece = ArrayList(from + r); old = null } else piece = arrayListOf(r)
+            return true
         }
-        return false
+        val warmer = points.asReversed().asSequence().takeWhile { r.time - it.time <= 300_000 }.firstOrNull { it.meat >= r.meat + 10 }
+        if (warmer == null) { piece += r; return false }
+        if (old == null) old = piece.filter { it.time <= warmer.time }.ifEmpty { listOf(warmer) }
+        piece = arrayListOf(r)
+        return true
     }
 
     /** [value] is what the phone knows. If the base is heard without readings, what the base says explains it better. */
@@ -137,7 +150,18 @@ class Cook(
         refreshForecast(wait = 200)
     }
 
-    fun stopAlarm() { alarm.stop(); publish() }
+    fun carryOn() { alarm.carryOn(); piece = ArrayList(); ready = null; publish() }     // nothing before says how this spot warms
+
+    /** [why] is the reason that was on the button. Another one that started since goes on ringing. */
+    fun stopAlarm(why: Why? = state.value.alarm.why) { alarm.stop(clock(), why); publish() }
+
+    fun setLimits(value: Limits?) { alarm.setLimits(value); publish() }
+
+    /** Every cook, newest first. */
+    suspend fun past(): List<List<Reading>> = withContext(Dispatchers.IO) { files.past() }
+
+    /** True if the user should hear about [note] now, which is once per cook. */
+    fun tell(note: Note) = alarm.tell(note)
 
     fun tick() {
         publish()
@@ -150,34 +174,41 @@ class Cook(
     }
 
     private fun forgetCook() {
-        points = emptyList(); pieceStart = 0; ready = null
+        alarm.newPiece(clock())
+        points = emptyList(); piece = ArrayList(); old = null; ready = null
         forecastJob?.cancel(); forecastAt = 0
     }
 
     private fun publish() {
         val now = clock()
-        val status = alarm.check(latest, now)
+        val patience = ready?.soonest?.let { ((it - now) / 10).coerceIn(Alarm.STALE, 10 * 60_000L) } ?: Alarm.STALE
+        val status = alarm.check(latest, now, alarm.saved.limits?.check(points), odd, patience, if (alarm.saved.finished) moved(points, alarm.saved.goal!!) else false)
         store.save(alarm.saved)
-        val piece = piece()
+        val goal = alarm.saved.goal
+        val note = when {
+            goal == null || status.stale -> null
+            status.finished -> Note.Rested.takeIf { !status.under && rested(piece, goal) }
+            stalled(piece, goal) -> Note.Stalled
+            else -> Note.Stuck.takeIf { status.limits?.heat == Limits.Heat.Stuck }
+        }
         _state.value = CookState(
-            now = now, radio = radio, points = points, latest = latest, goal = alarm.saved.goal, alarm = status,
+            now = now, radio = radio, points = points, latest = latest, goal = goal, alarm = status,
             perHour = perHour(piece),
-            ready = ready.takeIf { alarm.saved.goal != null && !status.stale && !status.done && !status.finished },
+            note = note, peak = if (status.finished) piece.asReversed().maxByOrNull { it.meat } else null,
+            ready = ready.takeIf { goal != null && !status.stale && !status.done },
         )
     }
-
-    private fun piece(): List<Reading> =
-        if (pieceStart == 0L) points else points.subList(points.indexOfLast { it.time < pieceStart } + 1, points.size)
 
     private fun refreshForecast(wait: Long = 0) {
         forecastJob?.cancel()
         val goal = alarm.saved.goal ?: return
-        val points = piece()
+        val points = piece.toList()
         if (points.isEmpty()) return
+        val held = ready?.ahead != null
         forecastAt = clock()
         forecastJob = scope.launch {
             delay(wait)
-            ready = withContext(Dispatchers.Default) { forecastText(points, goal, clock()) }
+            ready = withContext(Dispatchers.Default) { forecastText(points, goal, clock(), held) }
             publish()
         }
     }
@@ -210,19 +241,28 @@ private class PrefsStore(private val prefs: SharedPreferences) : AlarmStore {
     override fun load() = Alarm.Saved(
         goal = prefs.getString("target", null)?.toDoubleOrNull(),
         reached = prefs.getBoolean("reached", false),
-        silenced = prefs.getBoolean("silenced", false),
+        stoppedAt = prefs.getLong("stoppedAt", 0),
         watching = prefs.getBoolean("watching", false),
-        lostSilenced = prefs.getBoolean("lostSilenced", false),
+        lostStopped = prefs.getLong("lostStopped", 0),
         cooked = prefs.getBoolean("cooked", false),
+        over = if (prefs.contains("over")) prefs.getBoolean("over", false) else null,
+        limits = prefs.getString("limits", null)?.let { runCatching { limits(it) }.getOrNull() },    // another version may have saved them otherwise
+        told = Note.entries.filterTo(HashSet()) { it.name in prefs.getStringSet("told", emptySet())!! },
     )
 
     override fun save(value: Alarm.Saved) {
         if (value == last) return
         last = value
-        prefs.edit().putString("target", value.goal?.toString())
-            .putBoolean("reached", value.reached).putBoolean("silenced", value.silenced)
-            .putBoolean("watching", value.watching).putBoolean("lostSilenced", value.lostSilenced)
-            .putBoolean("cooked", value.cooked).apply()
+        prefs.edit().clear().putString("target", value.goal?.toString())
+            .putBoolean("reached", value.reached).putLong("stoppedAt", value.stoppedAt)
+            .putBoolean("watching", value.watching).putLong("lostStopped", value.lostStopped)
+            .putBoolean("cooked", value.cooked).apply { value.over?.let { putBoolean("over", it) } }
+            .putString("limits", value.limits?.run { "$low $high $since $top $heat" })
+            .putStringSet("told", value.told.mapTo(HashSet()) { it.name }).apply()
+    }
+
+    private fun limits(text: String) = text.split(" ").let { (low, high, since, top, heat) ->
+        Limits(low.toDouble(), high.toDouble(), since.toLong(), top.toDouble(), Limits.Heat.valueOf(heat))
     }
 }
 

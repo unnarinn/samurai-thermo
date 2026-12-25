@@ -18,6 +18,7 @@ from bleak import BleakScanner
 
 HERE = Path(__file__).parent
 CSV = HERE / "data" / "readings.csv"
+FILES = {"/": "index.html", "/forecast.js": "forecast/forecast.js", "/forecast.txt": "android/app/src/main/resources/forecast.txt"}
 COMPANY, PORT, SAVE_EVERY = 0x0C4F, 8765, 5
 lock = threading.Lock()
 history = []   # [time, meat C, ambient C]
@@ -90,8 +91,8 @@ async def record():
 class Web(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlparse(self.path)
-        if url.path == "/":
-            return self.reply((HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if url.path in FILES:
+            return self.reply((HERE / FILES[url.path]).read_bytes(), "text/html; charset=utf-8" if url.path == "/" else "text/javascript; charset=utf-8")
         if url.path == "/api":
             since = float(parse_qs(url.query).get("since", ["0"])[0])
             with lock:

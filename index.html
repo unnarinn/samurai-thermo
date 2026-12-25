@@ -144,92 +144,8 @@ th { color: var(--ink-2); font-weight: 500; }
     </details>
   </section>
 </main>
+<script src="/forecast.js"></script>
 <script>
-// Forecast. Heat flows from the air to the outside of the meat, then inwards to the core.
-// Moisture evaporating off the meat cools it, which causes the plateau big cuts hit.
-// Try many sizes of meat and ways of heating it, trust those that best match the last hours, and run
-// them forward from the newest reading. Every new reading corrects it. points: [unix seconds, meat C, ambient C].
-const STEAM = Array.from({ length: 1501 }, (_, i) => .61 * Math.exp(17.3 * i / 10 / (i / 10 + 237)));
-const steam = t => STEAM[t < 0 ? 0 : t > 150 ? 1500 : Math.round(t * 10)];
-function forecast(points, goal) {
-  const WAIT = 4, WINDOW = 150, HORIZON = 24 * 60, HALF_LIFE = 60;   // minutes
-  // How far off the fitted time tends to be, measured on simulated cooks.
-  // Big cuts cooked past 75 C hit the plateau, which makes it much less certain.
-  const SPREAD = goal > 75 ? [[.2, 1], [.35, 2], [.6, 3], [1, 2], [1.5, 1]] : [[.65, 1], [.83, 2], [1, 3], [1.18, 2], [1.45, 1]];
-  const end = points[points.length - 1][0], first = points.find(p => p[0] >= end - WINDOW * 60)[0], span = (end - first) / 60;
-  if (span < WAIT) return { state: "early" };
-  const STEP = span < 30 ? .5 : span < 75 ? 1 : 2, n = Math.floor(span / STEP) + 1;
-  // Average the readings around each step; fill gaps in a straight line.
-  const meat = Array(n).fill(0), air = Array(n).fill(0), count = Array(n).fill(0);
-  for (const p of points) {
-    if (p[0] < first) continue;
-    const i = Math.max(0, n - 1 - Math.round((end - p[0]) / 60 / STEP));
-    meat[i] += p[1]; air[i] += p[2]; count[i]++;
-  }
-  let prev = -1;
-  for (let i = 0; i < n; i++) if (count[i]) {
-    meat[i] /= count[i]; air[i] /= count[i];
-    for (let j = prev + 1; j < i; j++) {
-      const f = prev < 0 ? 1 : (j - prev) / (i - prev), k = prev < 0 ? i : prev;
-      meat[j] = meat[k] + (meat[i] - meat[k]) * f; air[j] = air[k] + (air[i] - air[k]) * f;
-    }
-    prev = i;
-  }
-  const now = meat[n - 1];
-  if (now >= goal) return { state: "done" };
-
-  // The less the meat has warmed so far, the closer a fit has to be.
-  const ERR = Math.min(.6, .1 + .04 * (Math.max(...meat) - Math.min(...meat)));
-  // Strong evaporation is the exception, so it needs more evidence.
-  const WET = [[0, 1], [.5, .4], [1, .2], [2, .1]];
-  const share = (dt, time) => 1 - Math.exp(-dt / time);
-  const fits = [];
-  let best = Infinity;
-  for (let a = 0; a < 12; a++) for (let b = 0; b < 17; b++) for (const f of [0, .2, .4, .7]) for (const [wet, odds] of WET) {
-    // Minutes for heat to reach the core, from 3 for thin to 200 for very thick meat. How fast the
-    // outside warms follows from that thickness and from how well the air heats, 5 to 60 W/m2K.
-    const tb = 3 * (200 / 3) ** (b / 16), ta = 190 * Math.sqrt(tb) / (5 * 12 ** (a / 11));
-    const ka = share(STEP, ta), kb = share(STEP, tb), kc = share(STEP, .3 * tb);
-    let core = meat[0], shell = core + f * (air[0] - core), inner = core + f / 2 * (air[0] - core), miss = 0;
-    for (let i = 1; i < n; i++) {
-      core += kb * (inner - core); inner += kc * (shell - inner); shell += ka * (air[i] - wet * steam(shell) - shell);
-      miss += (core - meat[i]) ** 2 * 2 ** (-(n - 1 - i) * STEP / HALF_LIFE);
-    }
-    const score = miss / (2 * ERR * ERR) * STEP / 10 - Math.log(odds);
-    best = Math.min(best, score);
-    fits.push({ ta, tb, wet, lead: shell - core, half: inner - core, score });
-  }
-  // The air may level off now or keep its recent trend for a while; allow for both.
-  const m = Math.min(n, 32 / STEP), mid = (m - 1) / 2;
-  let top = 0, bottom = 0, level = 0;
-  for (let i = 0; i < m; i++) { const v = air[n - m + i]; top += (i - mid) * v; bottom += (i - mid) ** 2; level += v / m; }
-  const slope = top / bottom / STEP, airNow = level + slope * mid * STEP;
-
-  const ends = [];
-  let total = 0;
-  for (const p of fits) {
-    const w = Math.exp(best - p.score);
-    if (w < .03) continue;
-    for (const [fade, drying] of [[0, 200], [0, 500], [30, 300], [100, 200], [100, 500]]) {
-      let core = now, shell = now + p.lead, inner = now + p.half, t = 0, dt = STEP;
-      let ka = share(dt, p.ta), kb = share(dt, p.tb), kc = share(dt, .3 * p.tb);
-      if (Math.max(core, inner, shell, airNow, airNow + slope * fade) < goal) t = HORIZON;   // never gets there
-      while (core < goal && t < HORIZON) {
-        // Far ahead, longer steps are exact enough.
-        if (dt < 8 && t >= 40 * dt) { dt *= 2; ka = share(dt, p.ta); kb = share(dt, p.tb); kc = share(dt, .3 * p.tb); }
-        t += dt;
-        core += kb * (inner - core); inner += kc * (shell - inner);
-        shell += ka * (airNow + (fade ? slope * fade * (1 - Math.exp(-t / fade)) : 0) - p.wet * Math.exp(-t / drying) * steam(shell) - shell);
-      }
-      for (const [k, part] of SPREAD) ends.push([core >= goal ? t * k : Infinity, w * part]);
-      total += w * 9;
-    }
-  }
-  ends.sort((x, y) => x[0] - y[0]);
-  const at = q => { let sum = 0; for (const [t, w] of ends) if ((sum += w) >= q * total) return end + t * 60; return Infinity; };
-  return { state: "ok", low: at(.1), mid: at(.5), high: at(.9), airNow, slope };
-}
-
 const $ = id => document.getElementById(id);
 const STALE = 60, NEW_COOK_GAP = 1800;
 let points = [], last = null, audio = null, hover = null, view = null, pinged = 0, offset = 0, down = false;
@@ -359,7 +275,7 @@ function check(serverDown = down) {
   b.hidden = !(stale || done);
   b.classList.toggle("good", done);
   b.classList.toggle("calm", !last);
-  b.textContent = !last ? (serverDown ? "The recorder is not running." : waking ? "The base is connecting to the probe." : noProbe ? "The base can't reach the probe. Move the base closer to the oven." : "Take the probe out of its holder and keep the base near this computer.")
+  b.textContent = !last ? (serverDown ? "The recorder is not running." : waking ? "The base is connecting to the probe." : noProbe ? "The base can't reach the probe. Move the base closer to the oven." : "Take the probe out of the base and keep the base near this computer.")
     : serverDown ? "⚠ The recorder is not running, so these numbers are old."
     : stale && waking ? "The base is connecting to the probe. Until then these numbers are old."
     : stale && noProbe ? "⚠ The base can't reach the probe, so these numbers are old. Move the base closer to the oven."
@@ -392,33 +308,39 @@ function gauge(goal, done, stale) {
   $("rate").textContent = rate === null ? "–" : (rate > 0 ? "+" : rate < 0 ? "−" : "") + Math.abs(rate) + " °C";
 }
 
-const soon = t => {
-  const step = t - Date.now() / 1000 < 1200 ? 60 : 300;   // to the minute once it's close
+// To the minute once it's close. A rough one gets half hours.
+const soon = (t, rough) => {
+  const left = t - Date.now() / 1000, step = left < 1200 ? 60 : rough && left > 7200 ? 1800 : 300;
   const d = new Date(Math.round(t / step) * step * 1000), days = Math.round((new Date(d).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 864e5);
   return clock(d / 1000) + (days === 1 ? " tomorrow" : days > 1 ? ` in ${days} days` : "");
 };
-// How wide the range is, compared to the time left. Narrow enough for one time, or only for a rough range?
-const width = (f, end) => f.state === "ok" && isFinite(f.high) ? (f.high - f.low) / (f.mid - end) : Infinity;
-const usable = (f, end) => width(f, end) < 1.2;
-// A rough range needs 8 minutes of cooking, or 2 hours when a plateau may still be coming.
-const rough = (f, end, goal) => width(f, end) < 2.5 && end - points[0][0] >= (goal > 75 && f.mid - end > 5400 ? 7200 : 480);
+let net = null;    // what the forecast has learned
+fetch("/forecast.txt").then(r => r.text()).then(t => { net = Forecast.parse(t); ready(); });
+const ahead = (points, goal) => Forecast.forecast(net, points.map(p => [(p[0] - points[0][0]) / 60, p[1]]), goal);
+let held = false;     // it said "Ready around" a moment ago
+// Narrow enough to be held to. Large cuts can stall for hours when it looks as if they are nearly done.
+const exact = (f, meat, goal, width = 1.2) => f.state === "ok" && f.high - f.low < Math.max(width * f.mid, 20) && (goal < 80 || goal - meat < 10);
+const cooling = (points, goal) => {
+  const [end, now] = points[points.length - 1], least = goal >= 85 && now >= 60 && now <= 80 ? 3 : 1.5;    // in a stall it can sink a little, and go on
+  const ago = m => points.filter(p => p[0] > end - m * 60);
+  return ago(45).some(p => p[1] >= now + least) && ago(10)[0][1] >= now;
+};
 
 function ready() {
   const goal = target(), say = (a, b, c) => { $("readyLabel").textContent = a; $("when").textContent = b; $("range").textContent = c; };
-  if (!points.length || $("now").classList.contains("stale")) return say("", "", "");
+  if (!net || !points.length || $("now").classList.contains("stale")) return say("", "", "");
   if (goal === null) return say("", "", "Set a target temperature to see estimates");
-  const end = points[points.length - 1][0], f = forecast(points, goal);
+  const [end, now] = points[points.length - 1], f = ahead(points, goal), at = m => end + m * 60;
   if (f.state === "done") return say("", "Ready", "");
-  if (f.state === "early") return say("Ready around", "Still learning", "Watching how fast the meat warms");
-  // Until the middle has warmed a little, the estimate rests on guesses about the meat.
-  const warmed = points[points.length - 1][1] - Math.min(...points.map(p => p[1]));
-  if (warmed >= 3 && usable(f, end)) {
-    const old = points.filter(p => p[0] <= end - 3600), g = old.length ? forecast(old, goal) : null;
-    return say("Ready around", soon(f.mid), (goal > 75 ? "Rough guess, " : "Likely ") + `${soon(f.low)} to ${soon(f.high)}` + (g && usable(g, end - 3600) ? `. An hour ago it said ${soon(g.mid)}` : ""));
-  }
-  if (warmed >= 1 && rough(f, end, goal)) return say("Ready sometime from", `${soon(f.low)} to ${soon(f.high)}`, "Gets more exact as it cooks");
-  if (!isFinite(f.low) && f.slope < .05) return say("", `Won't reach ${goal}° at this heat`, `Ambient is ${f.airNow.toFixed(0)} °C`);
-  say("Ready around", "Too early to say", isFinite(f.low) && warmed >= 1 ? `Probably not before ${soon(f.low)}` : "");
+  // Until the middle has warmed a little, all it says is how thick the meat is at least.
+  if (now - Math.min(...points.map(p => p[1])) < 1) return say("", "Too early to say", "The middle hasn't started warming yet");
+  if (cooling(points, goal)) return say("", "Not warming", "The meat is cooling down");
+  if (f.state === "early") return say("", "Too early to say", "Watching how fast the meat warms");
+  const range = `${soon(at(f.low))} to ${soon(at(f.high))}`;
+  held = exact(f, now, goal, held ? 1.4 : 1.2);
+  if (!held) return say("Very roughly", soon(at(f.mid), true), `Could be ${range}`);
+  const old = points.filter(p => p[0] <= end - 3600), g = old.length ? ahead(old, goal) : null, then = old[old.length - 1];
+  say("Ready around", soon(at(f.mid)), `Likely ${range}` + (g && exact(g, then[1], goal) ? `. An hour ago it said ${soon(then[0] + g.mid * 60)}` : ""));
 }
 setInterval(ready, 30000);
 
