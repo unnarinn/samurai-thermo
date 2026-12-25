@@ -111,8 +111,10 @@ private fun tempAt(p: Offset, past: Float = 0f): Int? {
     }
 }
 
+/** While the target is held, [picker] says what is shown instead of what is set. */
 @Composable
-fun Dial(s: CookState, onGoal: (Double) -> Unit, steady: Boolean, modifier: Modifier = Modifier, target: @Composable () -> Unit) {
+fun Dial(set: CookState, onGoal: (Double) -> Unit, picker: Picker, modifier: Modifier = Modifier, target: @Composable () -> Unit) {
+    val s = picker.goal?.let { set.copy(goal = it, alarm = set.alarm.copy(done = (set.latest?.meat ?: 0.0) >= it, reached = false, under = false)) } ?: set
     val live = !s.alarm.stale
     val meat = s.latest?.meat?.toFloat()
     val searching = s.latest == null && (s.radio == Radio.On || s.radio == Radio.Linking)
@@ -231,8 +233,10 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, steady: Boolean, modifier: Modi
                     size = size(80), weight = FontWeight.Medium, tight = true,
                     color = if (!live) Look.old else if (done) lit else Look.ink,
                 )
+                val picked = picker.words
                 Words(
                     when {
+                        picked != null -> picked
                         s.alarm.ringing && s.alarm.reached -> "Target reached"
                         !live && s.radio == Radio.Linking -> "Connecting"
                         searching -> "Looking for the thermometer"
@@ -243,14 +247,15 @@ fun Dial(s: CookState, onGoal: (Double) -> Unit, steady: Boolean, modifier: Modi
                     },
                     // Read out what matters, not every change of the temperature.
                     if (!live || done) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,
-                    size = size(15),
+                    size = size(if (picked == null) 15 else 18), color = if (picked == null) Look.dim else Look.ink,
+                    weight = if (picked == null) FontWeight.Normal else FontWeight.SemiBold, tight = picked != null,
                 )
             }
         }
         // On a small dial the target shrinks with it, so it still fits in the gap.
         // Not while it's held: a new density cuts off the gesture.
         val shrink = remember { floatArrayOf(0f) }
-        if (!steady || shrink[0] == 0f) shrink[0] = (maxWidth / 330.dp).coerceAtMost(1f)
+        if (!picker.held || shrink[0] == 0f) shrink[0] = (maxWidth / 330.dp).coerceAtMost(1f)
         CompositionLocalProvider(LocalDensity provides Density(density.density * shrink[0], density.fontScale)) {
             Box(Modifier.align(Alignment.BottomCenter)) { target() }
         }

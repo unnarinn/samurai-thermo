@@ -77,6 +77,9 @@ object Look {
         stroke = SolidColor(Color.White), strokeLineWidth = 1.8f,
         strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
     ).build()
+
+    fun solid(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f)
+        .addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.White)).build()
 }
 
 @Composable

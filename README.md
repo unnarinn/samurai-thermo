@@ -41,7 +41,7 @@ On a Samsung phone, also add Samurai Thermo to Settings > Battery > Background u
 
 1. Force stop the Ninja app. While it is connected, the thermometer doesn't send anything to other apps.
 2. Take the probe out of the base and open Samurai Thermo.
-3. Set a target: tap the ring, use − and +, type it, or pick one of the suggestions.
+3. Set a target: tap the ring, use − and +, type it, or pick one of the suggestions. You can also hold it and drag down to pick the meat and how done you want it.
 4. If you want to be warned about the oven, tap Ambient and set limits.
 5. When it rings, press a volume button or tap Stop alarm. The power button doesn't mute it.
 

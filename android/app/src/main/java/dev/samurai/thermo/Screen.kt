@@ -78,6 +78,9 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -122,7 +125,8 @@ class Actions(
 @Composable
 fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) {
     val focus = LocalFocusManager.current
-    var held by remember { mutableStateOf(false) }      // a finger is turning the target
+    val picker = remember { Picker() }
+    val up = animateFloatAsState(if (picker.held) 1f else 0f, spring(stiffness = 500f), label = "up")     // makes way for the wheel and the animals
     var past by remember { mutableStateOf(false) }
     if (past) return PastCooks(actions.past) { past = false }
     BoxWithConstraints(
@@ -134,7 +138,8 @@ fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) 
         val small = maxHeight < 660.dp
         Layout(
             {
-                Dial(s, actions.setGoal, steady = held) { Target(s, silent, actions, held) { held = it } }
+                Box { if (picker.held) Foods(picker) }
+                Dial(s, actions.setGoal, picker) { Target(s, silent, actions, picker) { up.value } }
                 Column(
                     Modifier.fillMaxWidth().heightIn(min = if (small) 100.dp else 120.dp).padding(vertical = if (small) 8.dp else 14.dp),
                     Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
@@ -156,26 +161,29 @@ fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) 
         ) { parts, limits ->
             val free = limits.copy(minHeight = 0)
             val top = 12.dp.roundToPx(); val gap = 16.dp.roundToPx()
-            val status = parts[1].measure(free)
+            val status = parts[2].measure(free)
             var left = room - top - gap - status.height
-            val stats = parts.getOrNull(2)?.measure(free)?.takeIf { left - it.height >= 200.dp.roundToPx() }
+            val stats = parts.getOrNull(3)?.measure(free)?.takeIf { left - it.height >= 200.dp.roundToPx() }
             left -= stats?.height ?: 0
 
             val leastGraph = (130.dp * fontScale).roundToPx()      // its numbers grow with the text
             val fullDial = minOf(limits.maxWidth, 420.dp.roundToPx()).let { (it / DIAL_SHAPE).toInt() }
             val withGraph = stats != null && left - gap - leastGraph >= 220.dp.roundToPx()
             val dialHeight = minOf(fullDial, if (withGraph) left - gap - leastGraph else left).coerceAtLeast(200.dp.roundToPx())
-            val dial = parts[0].measure(Constraints.fixedWidth((dialHeight * DIAL_SHAPE).toInt()))
+            val dial = parts[1].measure(Constraints.fixedWidth((dialHeight * DIAL_SHAPE).toInt()))
             val graph = if (!withGraph) null else
-                parts[3].measure(Constraints.fixed(limits.maxWidth, minOf(left - gap - dial.height, 340.dp.roundToPx())))
+                parts[4].measure(Constraints.fixed(limits.maxWidth, minOf(left - gap - dial.height, 340.dp.roundToPx())))
 
             val height = top + dial.height + status.height + (stats?.height ?: 0) + (graph?.let { it.height + gap } ?: 0) + gap
+            val foods = parts[0].measure(Constraints.fixed(limits.maxWidth, (room - top - dial.height).coerceAtLeast(0)))
             layout(limits.maxWidth, maxOf(height, room)) {
                 var y = top
+                foods.placeWithLayer(0, y + dial.height) { alpha = up.value }
                 dial.place((limits.maxWidth - dial.width) / 2, y); y += dial.height
-                status.place(0, y); y += status.height
-                stats?.place(0, y); y += (stats?.height ?: 0) + gap
-                graph?.place(0, y)
+                fun Placeable.below(y: Int) = placeWithLayer(0, y) { alpha = 1 - up.value.coerceIn(0f, 1f) }
+                status.below(y); y += status.height
+                stats?.below(y); y += (stats?.height ?: 0) + gap
+                graph?.below(y)
             }
         }
     }
@@ -236,12 +244,9 @@ private fun Status(s: CookState, actions: Actions) {
 
 /** Common targets, only while there is none. */
 @Composable
-private fun Suggestions(actions: Actions) = Column(horizontalAlignment = Alignment.CenterHorizontally) {
-    FlowRow(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(8.dp), maxItemsInEachRow = 3) {
-        for ((name, goal) in listOf("Salmon" to 52, "Beef, lamb" to 57, "Pork" to 63, "Chicken, mince" to 75, "Brisket" to 93))
-            Words("$name $goal°", Modifier.clip(CircleShape).background(Look.surface).clickable(role = Role.Button) { actions.setGoal(goal.toDouble()) }.padding(12.dp, 9.dp), color = Look.ink)
-    }
-    Words("Meat warms a few degrees more after you take it out. Official advice is higher for salmon, beef, lamb and pork.", Modifier.widthIn(max = 320.dp), size = 12.sp)
+private fun Suggestions(actions: Actions) = FlowRow(Modifier, Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(8.dp), maxItemsInEachRow = 3) {
+    for ((name, goal) in listOf("Salmon" to 52, "Beef, lamb" to 55, "Pork" to 63, "Chicken, mince" to 75, "Brisket" to 93))
+        Words("$name $goal°", Modifier.clip(CircleShape).background(Look.surface).clickable(role = Role.Button) { actions.setGoal(goal.toDouble()) }.padding(12.dp, 9.dp), color = Look.ink)
 }
 
 @Composable
@@ -331,8 +336,9 @@ private fun Stepper(icon: ImageVector, label: String, onStep: (Int) -> Unit) {
 
 /** Sits in the gap at the bottom of the ring. */
 @Composable
-private fun Target(s: CookState, silent: String?, actions: Actions, held: Boolean, onHeld: (Boolean) -> Unit) {
+private fun Target(s: CookState, silent: String?, actions: Actions, picker: Picker, up: () -> Float) {
     val goal = s.goal
+    val held = picker.held
     var editing by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf<Double?>(null) }
     fun step(by: Int) {
@@ -340,8 +346,7 @@ private fun Target(s: CookState, silent: String?, actions: Actions, held: Boolea
         editing = false
         actions.setGoal((from + by).coerceIn(1.0, 100.0))
     }
-    val up by animateFloatAsState(if (held) 1f else 0f, spring(stiffness = 500f), label = "up")
-    val rest = Modifier.graphicsLayer { alpha = (1 - 2 * up).coerceIn(0f, 1f) }     // makes way for the wheel
+    val rest = Modifier.graphicsLayer { alpha = (1 - 2 * up()).coerceIn(0f, 1f) }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(rest.heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
             if (goal != null) {
@@ -365,31 +370,34 @@ private fun Target(s: CookState, silent: String?, actions: Actions, held: Boolea
             if (editing) GoalField(goal, wide, { typed = it }) { value ->
                 if (editing) { editing = false; if (value != null) actions.setGoal(value) }
             }
-            else Goal(goal, wide, { up }, onHeld, { typed = null; editing = true }) { actions.setGoal(it) }
+            else Goal(goal, wide, up, picker, { typed = null; editing = true }) { actions.setGoal(it) }
             IconButton(Look.plus, "Raise target by 1 degree", Look.goal, 48.dp, modifier = rest, enabled = !held) { step(1) }
         }
     }
 }
 
-/** The target. Tap to type it. Hold it and a wheel comes up under the finger: slide right for more, left for less. */
+/**
+ * The target. Tap to type it. Hold it and a wheel comes up under the finger: slide right for more, left for less.
+ * Or drag down, to the animals.
+ */
 @Composable
-private fun Goal(goal: Double?, wide: Dp, up: () -> Float, onHeld: (Boolean) -> Unit, onType: () -> Unit, onGoal: (Double) -> Unit) {
+private fun Goal(goal: Double?, wide: Dp, up: () -> Float, picker: Picker, onType: () -> Unit, onGoal: (Double) -> Unit) {
     val current by rememberUpdatedState(goal)
     val type by rememberUpdatedState(onType)
     val set by rememberUpdatedState(onGoal)
-    val hold by rememberUpdatedState(onHeld)
     val haptics = LocalHapticFeedback.current
     var pressed by remember { mutableStateOf(false) }
     var turned by remember { mutableFloatStateOf(0f) }
-    var start by remember { mutableStateOf<Double?>(null) }     // shown, but not set until the wheel turns
+    var place by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val swell by animateFloatAsState(if (pressed) 1f else 0f, tween(HOLD.toInt()), label = "swell")
-    DisposableEffect(Unit) { onDispose { hold(false) } }
+    val shown = picker.goal ?: goal ?: if (picker.held && !picker.away) FIRST else null
+    DisposableEffect(Unit) { onDispose { picker.end() } }
 
     Box(
-        Modifier.widthIn(min = wide).heightIn(min = 48.dp)
+        Modifier.widthIn(min = wide).heightIn(min = 48.dp).onGloballyPositioned { place = it }
             .semantics(mergeDescendants = true) { role = Role.Button; onClick("Type a target") { type(); true } }
             .onKeyEvent { (it.key == Key.Enter || it.key == Key.DirectionCenter).also { ok -> if (ok && it.type == KeyEventType.KeyUp) type() } }.focusable()
-            .drawBehind { if (up() > .01f) wheel(turned, up().coerceIn(0f, 1f)) }
+            .drawBehind { if (up() > .01f && !picker.away) wheel(turned, up().coerceIn(0f, 1f)) }
             .pointerInput(Unit) {
                 val notch = NOTCH.toPx()
                 awaitEachGesture {
@@ -404,54 +412,63 @@ private fun Goal(goal: Double?, wide: Dp, up: () -> Float, onHeld: (Boolean) -> 
                                 val move = (c ?: down).position - down.position
                                 if (c == null || c.isConsumed) left = true
                                 else if (c.changedToUp()) { c.consume(); tapped = true }
-                                else if (abs(move.y) > viewConfiguration.touchSlop && abs(move.y) > abs(move.x)) left = true
-                                else if (abs(move.x) <= viewConfiguration.touchSlop) continue
+                                else if (-move.y > viewConfiguration.touchSlop && -move.y > abs(move.x)) left = true
+                                else if (move.getDistance() <= viewConfiguration.touchSlop) continue
                                 break
                             }
                         }
                         if (tapped) type()
                         if (tapped || left) return@awaitEachGesture
 
-                        hold(true)
+                        picker.start()
                         haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        var value = current ?: 60.0
-                        var known = current != null; var moved = false
+                        val before = current
+                        var value = before ?: FIRST
                         var carried = 0f
-                        start = value
                         turned = 0f
-                        drag(down.id) { change ->
+                        val lifted = drag(down.id) { change ->
                             val x = change.positionChange().x
                             change.consume()
-                            if (current != null) known = true else if (known) return@drag     // cleared meanwhile
-                            if (if (x > 0) value >= 100 else value <= 1) { carried = 0f; return@drag }   // the wheel stops at the ends
+                            if (change.id != down.id) return@drag      // a second finger
+                            val last = picker.words
+                            if (place?.let { picker.point(it, change.position, density) } == true) {
+                                picker.goal = picker.picked!!.goal.toDouble()
+                                if (picker.words != last) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                return@drag
+                            }
+                            if (picker.away) { picker.goal = null; return@drag }
+                            if (if (x > 0) value >= 100 else value <= 1) { carried = 0f; return@drag }   // it stops at the ends
                             carried += x; turned += x
                             val notches = (carried / notch).toInt()
                             if (notches == 0) return@drag
                             carried -= notches * notch
-                            moved = true
                             value = (value + notches).coerceIn(1.0, 100.0)
+                            picker.goal = value.takeIf { it != before }
                             haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                            set(value)
                         }
-                        // A slow tap is still a tap.
+                        if (!lifted || (before != null && current == null && picker.food == null)) return@awaitEachGesture     // taken over by the phone, or cleared meanwhile
+                        val chosen = picker.goal
                         val up = currentEvent.changes.firstOrNull { it.id == down.id }
-                        if (!moved && up?.pressed == false && up.uptimeMillis - down.uptimeMillis < SLOW_TAP) type()
-                    } finally { pressed = false; start = null; hold(false) }
+                        if (chosen != null) set(chosen)
+                        // A slow tap is still a tap.
+                        else if (up != null && (up.position - down.position).getDistance() < viewConfiguration.touchSlop && up.uptimeMillis - down.uptimeMillis < SLOW_TAP) type()
+                    } finally { pressed = false; picker.end() }
                 }
             },
         Alignment.Center,
     ) {
         Words(
-            (goal ?: start)?.let { "${goalText(it)}°" } ?: "–",
+            shown?.let { "${goalText(it)}°" } ?: "–",
             Modifier.graphicsLayer {     // above the finger while it's held
                 translationY = -40.dp.toPx() * up()
                 scaleX = 1 + .06f * swell + .2f * up(); scaleY = scaleX
             },
-            size = 30.sp, color = if (goal == null && start == null) Look.dim else Look.goal, weight = FontWeight.SemiBold,
+            size = 30.sp, color = if (shown == null) Look.dim else Look.goal, weight = FontWeight.SemiBold,
         )
     }
 }
 
+private const val FIRST = 60.0      // where the wheel starts when there is no target
 private const val HOLD = 220L       // milliseconds
 private const val SLOW_TAP = 500L
 private val NOTCH = 10.dp           // one degree
