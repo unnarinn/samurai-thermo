@@ -159,7 +159,9 @@ class CookTest {
         for (i in 0..15) again.hear(50.0 + i, 1)
         written()
         assertEquals(16, cook().state.value.points.size)
-        assertEquals(listOf(65.0, 50.0), kotlinx.coroutines.runBlocking { again.past() }.map { p -> p.maxOf { it.meat } })
+        fun past() = kotlinx.coroutines.runBlocking { again.past() }.map { p -> p.maxOf { it.meat } }
+        assertEquals(listOf(50.0), past())        // the other one is still running
+        now += 3_600_000; again.tick(); assertEquals(listOf(65.0, 50.0), past())
     }
 
     @Test fun aCookIsAlsoEndedAfterTheAppStartedAgainInIt() {

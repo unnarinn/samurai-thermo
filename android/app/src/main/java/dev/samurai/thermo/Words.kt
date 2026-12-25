@@ -11,10 +11,15 @@ private val HOUR_MINUTE: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm"
 
 fun clockTime(ms: Long, zone: ZoneId = ZoneId.systemDefault()): String = HOUR_MINUTE.format(Instant.ofEpochMilli(ms).atZone(zone))
 
-fun degrees(v: Double): String = String.format(Locale.ROOT, "%.1f", v)
+fun degrees(c: Double): String = String.format(Locale.ROOT, "%.1f", shown(c))
+
+/** So many degrees between two temperatures. */
+fun apart(c: Double): String = String.format(Locale.ROOT, "%.1f", if (Settings.fahrenheit) c * 1.8 else c)
+
+fun whole(c: Double): String = Math.round(shown(c)).toString()
 
 /** 60.0 reads "60", 60.5 reads "60.5". */
-fun goalText(v: Double): String = if (v % 1.0 == 0.0) v.toInt().toString() else degrees(v)
+fun goalText(c: Double): String = degrees(c).removeSuffix(".0")
 
 fun ago(ms: Long): String = when {
     ms < 10_000 -> "now"
@@ -39,10 +44,17 @@ fun trouble(s: CookState): String = when (s.alarm.why) {
     else -> "Target reached"
 }
 
+fun ringing(s: CookState): String = when {
+    s.alarm.why == null -> ""
+    s.alarm.why != Why.Lost -> trouble(s)
+    s.radio == Radio.NoProbe || s.radio == Radio.Linking -> "The base lost the probe"
+    else -> "Thermometer signal lost"
+}
+
 /** Title and explanation. */
 fun noteText(note: Note, s: CookState): Pair<String, String> = when (note) {
-    Note.Stuck -> "Ambient has levelled off at ${Math.round(s.latest!!.ambient)}°" to
-        "That is below your lower limit, ${goalText(s.alarm.limits!!.low)}°. The sensor reads lower than the oven, so it can be normal."
+    Note.Stuck -> "Ambient has levelled off at ${whole(s.latest!!.ambient)}°" to
+        "That is below your lower limit, ${whole(s.alarm.limits!!.low)}°. The sensor reads lower than the oven, so it can be normal."
     Note.Stalled -> "The meat has stopped warming" to
         "This is normal for large cuts and can last for hours. Wrapping it speeds it up."
     Note.Rested -> "The meat has rested" to "It got to ${degrees(s.peak!!.meat)}° and is down to ${degrees(s.latest!!.meat)}°."

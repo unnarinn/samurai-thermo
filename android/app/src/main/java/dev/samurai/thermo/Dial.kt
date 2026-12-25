@@ -62,7 +62,6 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.roundToInt
 import kotlin.math.sin
 
 // Drawn on a 380 x 350 grid: 0 to 100 °C over 270 degrees.
@@ -100,13 +99,13 @@ private fun DrawScope.light(color: Color, head: Float, limit: Float) {
 }
 
 /** The temperature a touch points at, or null in the gap at the bottom. A drag may run a little past the ends, a tap may not. */
-private fun tempAt(p: Offset, past: Float = 0f): Int? {
+private fun tempAt(p: Offset, past: Float = 0f): Double? {
     val v = p - CENTER
     val turn = (atan2(v.y, v.x) * 180 / PI - 135 + 720) % 360
     return when {
-        turn <= 270 -> (turn / 2.7).roundToInt().coerceIn(1, 100)
-        turn < 270 + past -> 100
-        turn > 360 - past -> 1
+        turn <= 270 -> step(turn / 2.7).coerceIn(1.0, 100.0)
+        turn < 270 + past -> 100.0
+        turn > 360 - past -> 1.0
         else -> null
     }
 }
@@ -114,7 +113,7 @@ private fun tempAt(p: Offset, past: Float = 0f): Int? {
 /** While the target is held, [picker] says what is shown instead of what is set. */
 @Composable
 fun Dial(set: CookState, onGoal: (Double) -> Unit, picker: Picker, modifier: Modifier = Modifier, target: @Composable () -> Unit) {
-    val s = picker.goal?.let { set.copy(goal = it, alarm = set.alarm.copy(done = (set.latest?.meat ?: 0.0) >= it, reached = false, under = false)) } ?: set
+    val s = picker.goal?.let { set.copy(goal = it, alarm = set.alarm.copy(done = Alarm.hit(set.latest?.meat ?: 0.0, it), reached = false, under = false)) } ?: set
     val live = !s.alarm.stale
     val meat = s.latest?.meat?.toFloat()
     val searching = s.latest == null && (s.radio == Radio.On || s.radio == Radio.Linking)
@@ -175,7 +174,7 @@ fun Dial(set: CookState, onGoal: (Double) -> Unit, picker: Picker, modifier: Mod
                             }
                             if (start != null) {
                                 dragging = true
-                                var last = old.roundToInt()
+                                var last: Double = old
                                 fun follow(change: PointerInputChange) {
                                     if (change.id != down.id) return   // a second finger
                                     change.consume()
@@ -183,7 +182,7 @@ fun Dial(set: CookState, onGoal: (Double) -> Unit, picker: Picker, modifier: Mod
                                     if (t != null && t != last && abs(t - last) < 50) {
                                         last = t
                                         haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                                        setGoal(t.toDouble())
+                                        setGoal(t)
                                     }
                                 }
                                 try { follow(start); drag(start.id, ::follow) } finally { dragging = false }
@@ -199,7 +198,7 @@ fun Dial(set: CookState, onGoal: (Double) -> Unit, picker: Picker, modifier: Mod
                         val t = tempAt(up.position / k) ?: return@awaitEachGesture
                         up.consume()
                         haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                        setGoal(t.toDouble())
+                        setGoal(t)
                     }
                 },
         ) {
@@ -217,9 +216,9 @@ fun Dial(set: CookState, onGoal: (Double) -> Unit, picker: Picker, modifier: Mod
                     drawCircle(if (live || meat == null) Look.goal else lerp(Look.page, Look.goal, .5f), knobSize - 3, at(knob, RADIUS))
                 }
             }
-            for (t in 0..100 step 20) {
+            for (t in if (Settings.fahrenheit) 50..200 step 50 else 0..100 step 20) {
                 val text = measurer.measure(t.toString(), scaleStyle)
-                drawText(text, topLeft = at(t.toFloat(), 178f) * k - Offset(text.size.width / 2f, text.size.height / 2f))
+                drawText(text, topLeft = at(inside(t.toDouble()).toFloat(), 178f) * k - Offset(text.size.width / 2f, text.size.height / 2f))
             }
         }
 
@@ -243,7 +242,7 @@ fun Dial(set: CookState, onGoal: (Double) -> Unit, picker: Picker, modifier: Mod
                         meat == null || !live -> if (s.radio == Radio.NoProbe) "Probe lost" else "No signal"
                         s.goal == null -> "Tap the ring to set a target"
                         done -> "Target reached"
-                        else -> "${degrees(s.goal - meat)}° to go"
+                        else -> "${apart(s.goal - meat)}° to go"
                     },
                     // Read out what matters, not every change of the temperature.
                     if (!live || done) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier,

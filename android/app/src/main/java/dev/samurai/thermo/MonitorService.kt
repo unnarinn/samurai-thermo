@@ -182,12 +182,7 @@ class MonitorService : Service() {
             shown = text
             notifications.notify(MONITOR_ID, monitorNotification(s))
         }
-        val alarm = when {
-            s.alarm.why == null -> ""
-            s.alarm.why != Why.Lost -> trouble(s)
-            s.radio == Radio.NoProbe || s.radio == Radio.Linking -> "The base lost the probe"
-            else -> "Thermometer signal lost"
-        }
+        val alarm = ringing(s)
         // With the app open, its own Stop button is enough. The notification follows if it is closed.
         // One that is already there keeps up with the reason, which can change.
         if (alarm != shownAlarm && (alarm.isEmpty() || shownAlarm.isNotEmpty() || !visible)) {

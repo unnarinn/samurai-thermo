@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,6 +72,10 @@ object Look {
     val cross = icon("cross", "M7 7l10 10M17 7l-10 10")
     val minus = icon("minus", "M6 12h12")
     val plus = icon("plus", "M6 12h12M12 6v12")
+    val back = icon("back", "M14.5 5l-7 7 7 7")
+    val handle = icon("handle", "M5 9.5h14M5 14.5h14")
+    val trash = icon("trash", "M10 11v6M14 11v6M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2")      // from Lucide (ISC)
+    val gear = icon("gear", "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0")      // from Lucide (ISC)
 
     private fun icon(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(
         pathData = PathParser().parsePathString(path).toNodes(),
@@ -91,7 +96,8 @@ fun Words(
     weight: FontWeight = FontWeight.Normal,
     align: TextAlign = TextAlign.Center,
     tight: Boolean = false,
-) = BasicText(text, modifier, Look.type.copy(
+    lines: Int = Int.MAX_VALUE,
+) = BasicText(text, modifier, maxLines = lines, overflow = TextOverflow.Ellipsis, style = Look.type.copy(
     color = color, fontSize = size, fontWeight = weight, textAlign = align,
     lineHeight = size * if (tight) 1.12f else 1.35f, letterSpacing = if (tight) size * -.02f else TextUnit.Unspecified,
 ))

@@ -43,7 +43,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-private val DEGREE_STEPS = listOf(5, 10, 20, 25, 50, 100)
+private val DEGREE_STEPS = listOf(5, 10, 20, 25, 50, 100, 200)
 private val MINUTE_STEPS = listOf(1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 480)
 
 @Composable
@@ -87,23 +87,24 @@ fun Graph(points: List<Reading>, goal: Double?, forecast: Ahead?, modifier: Modi
             val start = points.first().time
             val span = span(points, ahead)
 
-            var high = points.maxOf { maxOf(it.meat, it.ambient) }
-            var low = minOf(0.0, points.minOf { minOf(it.meat, it.ambient) })
-            if (goal != null) high = maxOf(high, goal)
+            var high = shown(points.maxOf { maxOf(it.meat, it.ambient) })
+            var low = minOf(0.0, shown(points.minOf { minOf(it.meat, it.ambient) }))
+            if (goal != null) high = maxOf(high, shown(goal))
             val lines = ((bottom - top) / 26.sp.toPx()).coerceIn(1.5f, 6f)
             val step = DEGREE_STEPS.firstOrNull { (high - low) / it <= lines } ?: DEGREE_STEPS.last()
             high = ceil((high + step * .2) / step) * step
             low = floor(low / step) * step
             fun x(t: Long) = left + (t - start).toFloat() / span * (right - left)
-            fun y(v: Double) = (top + (high - v) / (high - low) * (bottom - top)).toFloat()
+            fun level(v: Double) = (top + (high - v) / (high - low) * (bottom - top)).toFloat()
+            fun y(c: Double) = level(shown(c))
 
             var v = low
             while (v <= high) {
-                drawLine(if (v == low) Look.axis else Look.grid, Offset(left, y(v)), Offset(right, y(v)), 1.dp.toPx())
+                drawLine(if (v == low) Look.axis else Look.grid, Offset(left, level(v)), Offset(right, level(v)), 1.dp.toPx())
                 // Every other line is enough, unless there are only a few.
                 if ((high - low) / step < 3 || (v / step).roundToInt() % 2 == 0) {
                     val text = measurer.measure("${v.toInt()}°", small)
-                    drawText(text, topLeft = Offset(left - text.size.width - 7.dp.toPx(), y(v) - text.size.height / 2))
+                    drawText(text, topLeft = Offset(left - text.size.width - 7.dp.toPx(), level(v) - text.size.height / 2))
                 }
                 v += step
             }

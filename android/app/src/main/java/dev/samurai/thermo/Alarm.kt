@@ -88,8 +88,8 @@ class Alarm(saved: Saved = Saved(), private val quietAfterRestart: Long = 0) {
             val out = if (stale) saved.cooked && silence > REST_GAP else cool && !(near && moved != false)
             if (saved.finished && out) saved = if (saved.cooked) Saved() else Saved(goal)
             else if (!stale) saved = saved.copy(
-                watching = true, lostStopped = 0, cooked = saved.cooked || (!saved.reached && latest.meat < goal && now > quietUntil),
-                reached = saved.reached || (latest.meat >= goal && now > quietUntil && !odd),
+                watching = true, lostStopped = 0, cooked = saved.cooked || (!saved.reached && !hit(latest.meat, goal) && now > quietUntil),
+                reached = saved.reached || (hit(latest.meat, goal) && now > quietUntil && !odd),
                 over = saved.over?.let { it && latest.ambient > latest.meat }     // until it is taken out
                     ?: true.takeIf { saved.finished && saved.cooked && now - saved.stoppedAt > 600_000 && latest.meat >= goal + 3 && latest.ambient > latest.meat },
                 limits = limits,
@@ -107,7 +107,7 @@ class Alarm(saved: Saved = Saved(), private val quietAfterRestart: Long = 0) {
         }
         return Status(
             stale = stale,
-            done = !stale && s.goal != null && (s.reached || latest.meat >= s.goal),
+            done = !stale && s.goal != null && (s.reached || hit(latest.meat, s.goal)),
             why = shown,
             reached = s.reached,
             finished = s.finished && s.cooked,
@@ -140,6 +140,9 @@ class Alarm(saved: Saved = Saved(), private val quietAfterRestart: Long = 0) {
     fun tell(note: Note): Boolean = (note !in saved.told).also { saved = saved.copy(told = saved.told + note) }
 
     companion object {
+        /** Readings come in tenths of a °C, and a target set in °F can be between two of them. */
+        fun hit(meat: Double, goal: Double) = meat >= goal - .05
+
         const val STALE = 60_000L
         const val SETTLE = 3_000L
         const val LOST_AGAIN = 15 * 60_000L     // stopping it gives time to walk over, not peace for the night

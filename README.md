@@ -45,7 +45,9 @@ On a Samsung phone, also add Samurai Thermo to Settings > Battery > Background u
 4. If you want to be warned about the oven, tap Ambient and set limits.
 5. When it rings, press a volume button or tap Stop alarm. The power button doesn't mute it.
 
-After the target, the app follows the meat while it rests, until the probe comes out. To stop earlier, tap End cook in the notification or in the signal lost message. That also clears the graph. The list of past cooks shows when the thermometer has been put away.
+After the target, the app follows the meat while it rests, until the probe comes out. To stop earlier, tap × next to Target, or End cook in the notification or in the signal lost message. That also clears the graph. Past cooks shows when no target is set.
+
+In the settings (top right) you can change between °C and °F, and change what comes up under the target: the temperatures with their names and colors, and the categories and their order.
 
 ## On a computer
 

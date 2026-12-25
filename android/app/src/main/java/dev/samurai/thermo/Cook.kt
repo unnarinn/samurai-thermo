@@ -165,7 +165,10 @@ class Cook(
     fun setLimits(value: Limits?) { alarm.setLimits(value); publish() }
 
     /** Every cook, newest first. */
-    suspend fun past(): List<List<Reading>> = withContext(Dispatchers.IO) { files.past() }
+    suspend fun past(): List<List<Reading>> {
+        val now = points.firstOrNull()?.time?.takeIf { !state.value.alarm.stale }      // that one isn't over
+        return withContext(Dispatchers.IO) { files.past() }.filter { it.first().time != now }
+    }
 
     /** True if the user should hear about [note] now, which is once per cook. */
     fun tell(note: Note) = alarm.tell(note)
@@ -231,6 +234,7 @@ class Cook(
         fun get(context: Context): Cook = instance ?: run {
             // Readable after a restart even before the phone is unlocked.
             val storage = context.applicationContext.createDeviceProtectedStorageContext()
+            Settings.load(storage.getSharedPreferences("settings", Context.MODE_PRIVATE))
             Cook(CookFiles(File(storage.filesDir, "cooks")), PrefsStore(storage.getSharedPreferences("cook", Context.MODE_PRIVATE)), MainScope(), AppClock::now)
         }.also { instance = it }
     }

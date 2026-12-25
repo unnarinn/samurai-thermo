@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +30,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
@@ -51,6 +54,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,8 +130,18 @@ fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) 
     val focus = LocalFocusManager.current
     val picker = remember { Picker() }
     val up = animateFloatAsState(if (picker.held) 1f else 0f, spring(stiffness = 500f), label = "up")     // makes way for the wheel and the animals
-    var past by remember { mutableStateOf(false) }
-    if (past) return PastCooks(actions.past) { past = false }
+    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    if (page != null) return Column(Modifier.fillMaxSize().background(Look.page).windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))) {
+        if (s.alarm.ringing) {
+            var ready by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { delay(700); ready = true }       // a tap in the first moment was meant for what was here before
+            Column(Modifier.fillMaxWidth().padding(16.dp, 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
+                Words(ringing(s), size = 16.sp, color = Look.ink, weight = FontWeight.SemiBold)
+                Button("Stop alarm", Look.goal, Look.page) { if (ready) actions.stopAlarm() }
+            }
+        }
+        if (page == "past") PastCooks(actions.past) { page = null } else SettingsScreen(s.alarm.ringing) { page = null }
+    }
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Look.page).pointerInput(Unit) { detectTapGestures { focus.clearFocus() } }
             .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)).padding(horizontal = 16.dp),
@@ -146,7 +160,7 @@ fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) 
                     if (s.alarm.ringing) Button("Stop alarm", Look.goal, Look.page, actions.stopAlarm)
                     Status(s, actions)
                     if (s.goal != null && !s.alarm.finished && silent != null) Notice("$silent.", true)
-                    if (s.goal == null && s.alarm.stale) Words("Past cooks", Modifier.clip(CircleShape).clickable(role = Role.Button) { focus.clearFocus(); past = true }.padding(20.dp, 10.dp),
+                    if (s.goal == null) Words("Past cooks", Modifier.clip(CircleShape).clickable(role = Role.Button) { focus.clearFocus(); page = "past" }.padding(20.dp, 10.dp),
                         size = 15.sp, color = Look.goal, weight = FontWeight.SemiBold)
                     if (s.goal != null && !canNotify && s.radio != Radio.NoPermission) Notice(
                         "Notifications are off, so the alarm can't show on a locked phone.", false, "Allow", actions.allow)
@@ -185,6 +199,9 @@ fun Screen(s: CookState, silent: String?, canNotify: Boolean, actions: Actions) 
                 graph?.below(y)
             }
         }
+        IconButton(Look.gear, "Settings", Look.dim, 48.dp, modifier = Modifier.align(Alignment.TopEnd).offset(x = 12.dp).graphicsLayer { alpha = 1 - up.value.coerceIn(0f, 1f) }, enabled = !picker.held) {
+            focus.clearFocus(); page = "settings"
+        }
     }
 }
 
@@ -195,8 +212,8 @@ private fun Status(s: CookState, actions: Actions) {
     val focus = LocalFocusManager.current
     val endCook = { focus.clearFocus(); actions.endCook() }     // a half typed target must not come back after it
     when {
-        s.alarm.why == Why.Over -> Notice("Still in the heat, and ${degrees(last!!.meat - s.goal!!)}° over your target.", true)
-        s.alarm.why == Why.Heat -> Notice("${trouble(s)}. Your limits are ${goalText(s.alarm.limits!!.low)}° to ${goalText(s.alarm.limits.high)}°.", true)
+        s.alarm.why == Why.Over -> Notice("Still in the heat, and ${apart(last!!.meat - s.goal!!)}° over your target.", true)
+        s.alarm.why == Why.Heat -> Notice("${trouble(s)}. Your limits are ${whole(s.alarm.limits!!.low)}° to ${whole(s.alarm.limits.high)}°.", true)
         s.radio == Radio.NoPermission -> Notice(
             "Samurai Thermo needs permission to find nearby devices, so it can hear the thermometer.", last != null, "Allow", actions.allow)
         s.radio == Radio.Off -> Notice("Bluetooth is off.", last != null, "Turn on", actions.turnOnBluetooth)
@@ -207,14 +224,14 @@ private fun Status(s: CookState, actions: Actions) {
         s.radio == Radio.Linking && s.alarm.stale -> Words("The base is connecting to the probe")
         s.radio == Radio.Taken -> Notice(
             "The Ninja app is connected to the thermometer, so Samurai Thermo can't hear it. Force stop the Ninja app.", last != null, "Settings", actions.openNinja)
-        s.alarm.under -> Notice("This spot is ${degrees(s.goal!! - last!!.meat)}° under your target.", false, "Carry on", actions.carryOn)
+        s.alarm.under -> Notice("This spot is ${apart(s.goal!! - last!!.meat)}° under your target.", false, "Carry on", actions.carryOn)
         s.alarm.finished && !s.alarm.stale && s.peak != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Words(after(s), size = 28.sp, color = Look.ink, weight = FontWeight.SemiBold)
             val since = s.now - s.peak.time
             Words("It got to ${degrees(s.peak.meat)}°" + (if (since < 90_000) "" else " ${ago(since)}") + when {
                 s.note == Note.Rested -> ""
-                s.goal!! >= Alarm.TENDER -> ". Best sliced at around ${goalText(Alarm.SLICE)}°"
-                s.goal >= 63 -> ". Check another thick part too"      // one spot can be done long before the rest
+                s.goal!! >= Alarm.TENDER -> ". Best sliced at around ${whole(Alarm.SLICE)}°"
+                s.goal >= 62.5 -> ". Check another thick part too"      // one spot can be done long before the rest
                 else -> ""
             })
         }
@@ -228,7 +245,7 @@ private fun Status(s: CookState, actions: Actions) {
                 }
             }
             if (s.note == Note.Stuck) Limits.around(last!!.ambient, s.now).let { new ->
-                Notice(noteText(s.note, s).run { "$first. $second" }, false, "Use ${goalText(new.low)}–${goalText(new.high)}°") { actions.setLimits(new) }
+                Notice(noteText(s.note, s).run { "$first. $second" }, false, "Use ${whole(new.low)}–${whole(new.high)}°") { actions.setLimits(new) }
             }
         }
         last != null && s.goal != null && !s.alarm.finished -> Notice(
@@ -257,7 +274,7 @@ private fun Notice(text: String, urgent: Boolean, button: String? = null, onClic
 }
 
 @Composable
-private fun Button(text: String, fill: Color, ink: Color, onClick: () -> Unit) = Box(
+fun Button(text: String, fill: Color, ink: Color, onClick: () -> Unit) = Box(
     Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(fill).clickable(role = Role.Button, onClick = onClick).padding(18.dp),
     Alignment.Center,
 ) { Words(text, size = 17.sp, color = ink, weight = FontWeight.SemiBold) }
@@ -271,10 +288,10 @@ private fun Stats(s: CookState, actions: Actions) {
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.Bottom) {
         // Limits belong to a cook, and a cook has a target.
         val bell = if (s.goal == null || s.alarm.reached) null else if (s.alarm.limits != null) Look.goal else Look.dim
-        Stat("Ambient", "${degrees(last.ambient)} °C", live, Modifier.weight(1f).then(if (bell == null) Modifier else
+        Stat("Ambient", "${degrees(last.ambient)} $unit", live, Modifier.weight(1f).then(if (bell == null) Modifier else
             Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Set limits", role = Role.Button) { setting = true }), bell)
         Box(Modifier.width(1.dp).fillMaxHeight().background(Look.grid))
-        Stat("Meat, per hour", s.perHour?.let { (if (it > 0) "+" else if (it < 0) "−" else "") + "${kotlin.math.abs(it)} °C" } ?: "–", live, Modifier.weight(1f))
+        Stat("Meat, per hour", s.perHour?.let { (if (it > 0) "+" else if (it < 0) "−" else "") + "${Math.round(abs(it) * if (Settings.fahrenheit) 1.8 else 1.0)} $unit" } ?: "–", live, Modifier.weight(1f))
         Box(Modifier.width(1.dp).fillMaxHeight().background(Look.grid))
         Stat("Last reading", ago(s.now - last.time), Look.ink, Modifier.weight(1f))
     }
@@ -307,21 +324,31 @@ private fun LimitsDialog(s: CookState, actions: Actions, close: () -> Unit) = Di
 @Composable
 private fun Limit(name: String, value: Double, onChange: (Double) -> Unit) = Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     Words(name, Modifier.weight(1f), size = 16.sp, align = TextAlign.Start)
-    Stepper(Look.minus, "$name: 1 degree lower") { onChange(value - it) }
-    Words("${goalText(value)}°", Modifier.width(76.dp), size = 26.sp, color = Look.goal, weight = FontWeight.SemiBold)
-    Stepper(Look.plus, "$name: 1 degree higher") { onChange(value + it) }
+    Stepper(Look.minus, "$name: 1 degree lower") { onChange(step(value, -it)) }
+    Words("${whole(value)}°", Modifier.width(76.dp), size = 26.sp, color = Look.goal, weight = FontWeight.SemiBold)
+    Stepper(Look.plus, "$name: 1 degree higher") { onChange(step(value, it)) }
 }
 
 /** One degree at a time, or five while it's held. */
 @Composable
-private fun Stepper(icon: ImageVector, label: String, onStep: (Int) -> Unit) {
+fun Stepper(icon: ImageVector, label: String, size: Dp = 48.dp, onStep: (Int) -> Unit) {
     val step by rememberUpdatedState(onStep)
     val touch = remember { MutableInteractionSource() }
     val held by touch.collectIsPressedAsState()
     var repeated by remember { mutableStateOf(false) }
     LaunchedEffect(held) { if (held) { repeated = false; delay(400); while (true) { repeated = true; step(5); delay(120) } } }
-    Box(Modifier.size(48.dp).clip(CircleShape).clickable(touch, LocalIndication.current, role = Role.Button) { if (!repeated) step(1) }, Alignment.Center) {
-        Image(icon, label, Modifier.size(24.dp), colorFilter = ColorFilter.tint(Look.goal))
+    Box(Modifier.size(size).clip(CircleShape).clickable(touch, LocalIndication.current, role = Role.Button) { if (!repeated) step(1) }, Alignment.Center) {
+        Image(icon, label, Modifier.size(size / 2), colorFilter = ColorFilter.tint(Look.goal))
+    }
+}
+
+@Composable
+fun Ask(title: String, text: String, yes: String, no: String, close: () -> Unit, onYes: () -> Unit) = Dialog(close) {
+    Column(Modifier.widthIn(max = 360.dp).background(Look.page, RoundedCornerShape(24.dp)).padding(20.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
+        Words(title, size = 20.sp, color = Look.ink, weight = FontWeight.SemiBold)
+        Words(text, size = 15.sp)
+        Button(yes, Look.goal, Look.page) { close(); onYes() }
+        Words(no, Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = close).padding(24.dp, 10.dp), size = 16.sp, color = Look.goal, weight = FontWeight.SemiBold)
     }
 }
 
@@ -332,10 +359,14 @@ private fun Target(s: CookState, silent: String?, actions: Actions, picker: Pick
     val held = picker.held
     var editing by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf<Double?>(null) }
-    fun step(by: Int) {
-        val from = typed.takeIf { editing } ?: goal ?: (60.0 - by)
+    var ending by remember { mutableStateOf(false) }
+    if (ending && goal != null) Ask("End cook?",
+        "This clears the graph and turns off the alarm." + if (CookFiles.isCook(s.points)) " You can still see the cook under Past cooks." else "", "End cook", "Keep going", { ending = false }, actions.endCook)
+    LaunchedEffect(goal == null, s.alarm.ringing) { ending = false }     // it must not cover the Stop button, or ask about the next cook
+    fun nudge(by: Int) {
+        val from = typed.takeIf { editing } ?: goal
         editing = false
-        actions.setGoal((from + by).coerceIn(1.0, 100.0))
+        actions.setGoal(if (from == null) FIRST else next(from, by).coerceIn(1.0, 100.0))
     }
     val rest = Modifier.graphicsLayer { alpha = (1 - 2 * up()).coerceIn(0f, 1f) }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -352,17 +383,17 @@ private fun Target(s: CookState, silent: String?, actions: Actions, picker: Pick
                 IconButton(if (off) Look.bellOff else Look.bell, why, if (off) Look.warn else Look.goal, 28.dp, 18.dp, enabled = !held) { actions.explain(why) }
             }
             Words("Target")
-            if (goal != null) IconButton(Look.cross, "Clear target", Look.dim, 28.dp, 18.dp, enabled = !held) { editing = false; actions.setGoal(null) }
+            if (goal != null) IconButton(Look.cross, "End cook", Look.dim, 28.dp, 18.dp, enabled = !held) { editing = false; ending = true }
         }
         // Close around the number: further out they would touch the ends of the ring.
-        val wide = with(LocalDensity.current) { 30.sp.toDp() * 2.3f }
+        val wide = with(LocalDensity.current) { 30.sp.toDp() * if (Settings.fahrenheit) 2.8f else 2.3f }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(Look.minus, "Lower target by 1 degree", Look.goal, 48.dp, modifier = rest, enabled = !held) { step(-1) }
+            IconButton(Look.minus, "Lower target by 1 degree", Look.goal, 48.dp, modifier = rest, enabled = !held) { nudge(-1) }
             if (editing) GoalField(goal, wide, { typed = it }) { value ->
                 if (editing) { editing = false; if (value != null) actions.setGoal(value) }
             }
             else Goal(goal, wide, up, picker, { typed = null; editing = true }) { actions.setGoal(it) }
-            IconButton(Look.plus, "Raise target by 1 degree", Look.goal, 48.dp, modifier = rest, enabled = !held) { step(1) }
+            IconButton(Look.plus, "Raise target by 1 degree", Look.goal, 48.dp, modifier = rest, enabled = !held) { nudge(1) }
         }
     }
 }
@@ -423,7 +454,7 @@ private fun Goal(goal: Double?, wide: Dp, up: () -> Float, picker: Picker, onTyp
                             if (change.id != down.id) return@drag      // a second finger
                             val last = picker.words
                             if (place?.let { picker.point(it, change.position, density) } == true) {
-                                picker.goal = picker.picked!!.goal.toDouble()
+                                picker.goal = step(picker.picked!!.goal)
                                 if (picker.words != last) haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                 return@drag
                             }
@@ -433,7 +464,7 @@ private fun Goal(goal: Double?, wide: Dp, up: () -> Float, picker: Picker, onTyp
                             val notches = (carried / notch).toInt()
                             if (notches == 0) return@drag
                             carried -= notches * notch
-                            value = (value + notches).coerceIn(1.0, 100.0)
+                            value = next(value, notches).coerceIn(1.0, 100.0)
                             picker.goal = value.takeIf { it != before }
                             haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                         }
@@ -486,7 +517,7 @@ private fun GoalField(goal: Double?, wide: Dp, onTyped: (Double?) -> Unit, onDon
     var focused by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
-    fun value() = text.text.replace(',', '.').toDoubleOrNull()?.takeIf { it in 1.0..100.0 }
+    fun value() = text.text.replace(',', '.').toDoubleOrNull()?.let { inside(Math.round(it * 10) / 10.0) }?.takeIf { it in 1.0..100.0 }
     var edited by remember { mutableStateOf(false) }
     fun finish(value: Double? = if (edited) value() else null) {
         if (finished) return
@@ -502,7 +533,7 @@ private fun GoalField(goal: Double?, wide: Dp, onTyped: (Double?) -> Unit, onDon
     LaunchedEffect(keyboard) { if (keyboard) keyboardSeen = true else if (keyboardSeen) { delay(300); finish() } }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { finish() }   // the phone was locked, or the app left
     BasicTextField(
-        text, { if (it.text.length <= 4) { edited = edited || it.text != text.text; text = it; onTyped(value()) } },
+        text, { if (it.text.length <= 5) { edited = edited || it.text != text.text; text = it; onTyped(value()) } },
         Modifier.width(wide).semantics { contentDescription = "Target in degrees" }.focusRequester(focus).onFocusChanged { if (it.isFocused) focused = true else if (focused) finish() },
         textStyle = Look.type.copy(color = Look.goal, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, lineHeight = 40.sp),
         singleLine = true, cursorBrush = SolidColor(Look.goal),
@@ -513,6 +544,6 @@ private fun GoalField(goal: Double?, wide: Dp, onTyped: (Double?) -> Unit, onDon
 }
 
 @Composable
-private fun IconButton(icon: ImageVector, label: String, tint: Color, size: Dp, iconSize: Dp = 24.dp, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) = Box(
+fun IconButton(icon: ImageVector, label: String, tint: Color, size: Dp, iconSize: Dp = 24.dp, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) = Box(
     modifier.size(size).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = onClick), Alignment.Center,
 ) { Image(icon, label, Modifier.size(iconSize), colorFilter = ColorFilter.tint(tint)) }

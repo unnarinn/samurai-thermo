@@ -30,7 +30,7 @@ class CookFiles(private val dir: File) {
 
     /** Every cook, newest first. Without the times the probe was only out of the base. */
     fun past(): List<List<Reading>> = cooks { true }.map { it.first }
-        .filter { c -> c.last().time - c.first().time >= 10 * 60_000 && c.maxOf { it.meat } - c.minOf { it.meat } >= 10 }.reversed()
+        .filter(::isCook).reversed()
 
     /** The newest cook, unless it was ended or is too old to still be going. */
     fun loadCurrent(now: Long): List<Reading> {
@@ -77,6 +77,9 @@ class CookFiles(private val dir: File) {
         private const val END = "end"
         const val SHORT_GAP = 30 * 60_000L
         const val LONGEST_GAP = 6 * 3_600_000L
+
+        /** Not only the probe out of its base for a moment. */
+        fun isCook(c: List<Reading>) = c.isNotEmpty() && c.last().time - c.first().time >= 10 * 60_000 && c.maxOf { it.meat } - c.minOf { it.meat } >= 10
 
         /** The phone can be out of range for a while, so a gap alone doesn't end a cook. Colder meat after it does. */
         fun isNewCook(cook: List<Reading>, next: Reading): Boolean {

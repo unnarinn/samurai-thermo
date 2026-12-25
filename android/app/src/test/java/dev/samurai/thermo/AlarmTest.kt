@@ -252,4 +252,11 @@ class AlarmTest {
         val a = alarm(); assertTrue(a.tell(Note.Stalled)); assertFalse(a.tell(Note.Stalled)); assertTrue(a.tell(Note.Rested))
         a.setGoal(70.0, at(0)); assertFalse(a.tell(Note.Stalled)); a.setGoal(null, at(1)); a.setGoal(70.0, at(2)); assertTrue(a.tell(Note.Stalled))
     }
+
+    @Test fun aTargetInFahrenheitRingsWhenTheScreenSaysSo() {
+        val a = alarm(inside160()); assertFalse(a.live(71.0, 0).ringing); assertEquals(Why.Target, a.live(71.1, 1).why)
+        val b = alarm(60.0); assertFalse(b.live(59.9, 0).ringing); assertTrue(b.live(60.0, 1).ringing)
+    }
+
+    private fun inside160() = (160 - 32) / 1.8
 }
