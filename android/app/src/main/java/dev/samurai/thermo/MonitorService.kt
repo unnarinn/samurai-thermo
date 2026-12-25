@@ -57,7 +57,7 @@ class MonitorService : Service() {
         if (!allowed(this)) { stopSelf(); return START_NOT_STICKY }
         val end = intent?.action == END_COOK
         if (intent?.action == STOP_ALARM) cook.stopAlarm(intent.getStringExtra(WHY)?.let(Why::valueOf))
-        if (end) cook.setGoal(null)
+        if (end) cook.end()
         if (!running) {
             createChannels()
             try {

@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
             stopAlarm = { stoppedAt = SystemClock.elapsedRealtime(); cook.stopAlarm(); if (MonitorService.allowed(this)) MonitorService.start(this) },
             endCook = {
                 // This button moves to where Stop alarm was, so a double tap there must not end the cook.
-                if (SystemClock.elapsedRealtime() - stoppedAt > 1000) { cook.setGoal(null); if (MonitorService.allowed(this)) MonitorService.start(this) }
+                if (SystemClock.elapsedRealtime() - stoppedAt > 1000) { cook.end(); if (MonitorService.allowed(this)) MonitorService.start(this) }
             },
             carryOn = cook::carryOn, setLimits = cook::setLimits,
             allow = { openSettingsIfRefused = !mayAskAgain(); ask() },

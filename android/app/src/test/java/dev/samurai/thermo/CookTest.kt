@@ -139,16 +139,33 @@ class CookTest {
         now += 21_000; c.onRadio(Radio.On) { true }; assertEquals(Radio.Taken, c.state.value.radio)
     }
 
-    @Test fun endingACookStopsTheAlarmAndTheListeningButKeepsTheReadings() {
+    @Test fun endingACookStopsTheAlarmAndTheListeningAndClearsTheGraph() {
         val c = cook(); c.setGoal(60.0); now += 40_000; c.hear(44.0); c.hear(45.0, 1)
         now += 61_000; c.tick()
         assertTrue(c.state.value.alarm.ringing); assertTrue(needed(c.state.value))
-        c.setGoal(null); c.tick()       // what End cook does
+        c.end(); c.tick()
         val s = c.state.value
-        assertFalse(s.alarm.ringing); assertFalse(needed(s)); assertEquals(60_000L, patience(s)); assertEquals(2, s.points.size)
+        assertFalse(s.alarm.ringing); assertFalse(needed(s)); assertEquals(60_000L, patience(s)); assertTrue(s.points.isEmpty()); assertNull(s.latest)
         now += 3_600_000; c.tick(); assertFalse(c.state.value.alarm.ringing)
-        c.hear(46.0); c.setGoal(60.0)   // tapped by mistake: the same cook goes on
-        assertEquals(3, c.state.value.points.size); assertTrue(needed(c.state.value))
+        c.hear(46.0); assertEquals(1, c.state.value.points.size)
+    }
+
+    @Test fun anEndedCookIsAPastCookAndStaysEnded() {
+        val c = cook(); c.setGoal(60.0)
+        for (i in 0..30) c.hear(20.0 + i, 1)
+        c.end(); assertEquals(50.0, c.state.value.latest!!.meat, .0)      // the thermometer is still on
+        written()
+        val again = cook(); assertTrue(again.state.value.points.isEmpty()); assertNull(again.state.value.goal)
+        for (i in 0..15) again.hear(50.0 + i, 1)
+        written()
+        assertEquals(16, cook().state.value.points.size)
+        assertEquals(listOf(65.0, 50.0), kotlinx.coroutines.runBlocking { again.past() }.map { p -> p.maxOf { it.meat } })
+    }
+
+    @Test fun aCookIsAlsoEndedAfterTheAppStartedAgainInIt() {
+        val c = cook(); c.hear(20.0); written()
+        val again = cook(); again.hear(21.0, 1); again.end(); written()
+        assertTrue(cook().state.value.points.isEmpty())
     }
 
     @Test fun aNewDayIsANewCook() {

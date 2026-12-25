@@ -150,6 +150,13 @@ class Cook(
         refreshForecast(wait = 200)
     }
 
+    /** End cook: a clean graph, and what comes next is another cook. This one is among the past cooks. */
+    fun end() {
+        if (points.isNotEmpty()) files.end(points.first().time)
+        if (state.value.alarm.stale) latest = null
+        alarm.setGoal(null, clock()); forgetCook(); publish()
+    }
+
     fun carryOn() { alarm.carryOn(); piece = ArrayList(); ready = null; publish() }     // nothing before says how this spot warms
 
     /** [why] is the reason that was on the button. Another one that started since goes on ringing. */

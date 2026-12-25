@@ -10,17 +10,20 @@ class CookFiles(private val dir: File) {
     private var continued: Pair<Long, File>? = null     // start of the loaded cook, and its newest file
 
     private fun start(f: File) = f.nameWithoutExtension.toLongOrNull() ?: 0
-    private fun read(f: File) = runCatching { f.readLines() }.getOrDefault(emptyList()).mapNotNull(::parse)
+    private fun lines(f: File) = runCatching { f.readLines() }.getOrDefault(emptyList())
 
     /** The cooks in these files, oldest first, each with the files it is in. */
     private fun cooks(wanted: (File) -> Boolean): List<Pair<List<Reading>, List<File>>> {
         val cooks = ArrayList<Pair<List<Reading>, List<File>>>()
+        var ended = false
         for (f in dir.listFiles { f -> f.extension == "csv" && wanted(f) }.orEmpty().sortedBy(::start)) {
-            val points = read(f).ifEmpty { null } ?: continue
+            val lines = lines(f)
+            val points = lines.mapNotNull(::parse).ifEmpty { null } ?: continue
             val last = cooks.lastOrNull()
             // Going back in time, the phone's clock was set back between them.
-            if (last == null || points.first().time < last.first.last().time || isNewCook(last.first, points.first())) cooks += points to listOf(f)
+            if (last == null || ended || points.first().time < last.first.last().time || isNewCook(last.first, points.first())) cooks += points to listOf(f)
             else cooks[cooks.lastIndex] = last.first + points to last.second + f
+            ended = END in lines
         }
         return cooks
     }
@@ -29,10 +32,11 @@ class CookFiles(private val dir: File) {
     fun past(): List<List<Reading>> = cooks { true }.map { it.first }
         .filter { c -> c.last().time - c.first().time >= 10 * 60_000 && c.maxOf { it.meat } - c.minOf { it.meat } >= 10 }.reversed()
 
-    /** The newest cook, unless it is too old to still be going. */
+    /** The newest cook, unless it was ended or is too old to still be going. */
     fun loadCurrent(now: Long): List<Reading> {
         // No cook began more than three days ago. A file from the future was written while the phone's clock was wrong.
         val (cook, from) = cooks { start(it) in now - 72 * 3_600_000L..now + LONGEST_GAP }.lastOrNull() ?: return emptyList()
+        if (END in lines(from.last())) return emptyList()
         val ahead = cook.last().time - now
         if (abs(ahead) > LONGEST_GAP) return emptyList()
         if (ahead <= 0) {
@@ -49,9 +53,14 @@ class CookFiles(private val dir: File) {
         return moved
     }
 
-    fun append(cookStart: Long, r: Reading) {
+    fun append(cookStart: Long, r: Reading) = write(cookStart, line(r))
+
+    /** Nothing read later belongs to this cook. */
+    fun end(cookStart: Long) = write(cookStart, "$END\n")
+
+    private fun write(cookStart: Long, text: String) {
         val file = continued?.takeIf { it.first == cookStart }?.second ?: File(dir, "$cookStart.csv")
-        writer.execute { runCatching { dir.mkdirs(); file.appendText(line(r)) } }
+        writer.execute { runCatching { dir.mkdirs(); file.appendText(text) } }
     }
 
     private fun line(r: Reading) = "${r.time},${r.meat},${r.ambient}\n"
@@ -65,6 +74,7 @@ class CookFiles(private val dir: File) {
     }
 
     companion object {
+        private const val END = "end"
         const val SHORT_GAP = 30 * 60_000L
         const val LONGEST_GAP = 6 * 3_600_000L
 
