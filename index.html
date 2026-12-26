@@ -272,15 +272,17 @@ function check(serverDown = down) {
   if (stale !== wasStale) { wasStale = stale; ready(); }   // a finish time from old numbers must not stay up
   $("graph").hidden = !points.length;
   const b = $("banner");
-  b.hidden = !(stale || done);
+  const mute = goal !== null && !canSound();
+  b.hidden = !(stale || done || mute);
   b.classList.toggle("good", done);
-  b.classList.toggle("calm", !last);
+  b.classList.toggle("calm", !last && !mute);
   b.textContent = !last ? (serverDown ? "The recorder is not running." : waking ? "The base is connecting to the probe." : noProbe ? "The base can't reach the probe. Move the base closer to the oven." : "Take the probe out of the base and keep the base near this computer.")
     : serverDown ? "⚠ The recorder is not running, so these numbers are old."
     : stale && waking ? "The base is connecting to the probe. Until then these numbers are old."
     : stale && noProbe ? "⚠ The base can't reach the probe, so these numbers are old. Move the base closer to the oven."
     : stale ? "⚠ No signal from the thermometer, so these numbers are old."
     : done ? `✓ Target reached: the meat is at ${last.meat.toFixed(1)} °C.` : "";
+  if (mute) b.textContent = `⚠ The alarm can't make a sound yet. Click anywhere on this page. ${b.textContent}`.trim();
   document.title = (stale ? "⚠ " : done ? "✓ " : "") + (last ? last.meat.toFixed(1) + " °C" : "Samurai Thermo");
 }
 

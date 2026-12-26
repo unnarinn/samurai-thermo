@@ -25,6 +25,7 @@ history = []   # [time, meat C, ambient C]
 latest = None  # {"t", "meat", "ambient", "rssi", "raw"}
 no_probe_at = 0  # when the base last said it has no values from the probe
 waking_at = 0    # ... because it just woke up and doesn't know its probe yet
+probe, heard_at = None, 0   # the address of the thermometer that is followed, and when it was last heard
 
 
 def to_c(raw):
@@ -42,10 +43,15 @@ def decode(data):
 
 
 def on_advert(device, adv):
-    global latest, no_probe_at, waking_at
+    global latest, no_probe_at, waking_at, probe, heard_at
     if adv.rssi <= -127:   # Windows repeats the last packet when a device goes silent
         return
     data = adv.manufacturer_data.get(COMPANY)
+    if data and len(data) == 14 and any(data[4:10]):
+        # Another one in range counts once this one has been gone for half an hour: its meat may be done already.
+        if data[4:10] != probe and time.time() - heard_at < 1800:
+            return
+        probe, heard_at = data[4:10], time.time()
     temps = decode(data) if data else None
     if data and len(data) == 14 and not temps:
         if any(data[4:10]):
@@ -63,7 +69,7 @@ def load():
         with CSV.open(newline="") as f:
             for r in csv.DictReader(f):
                 if int(r["rssi"]) <= -127 or not decode(bytes.fromhex(r["raw"])):
-                    continue   # saved by the first version, which took these for readings
+                    continue   # no value, or a packet that Windows repeated
                 history.append([float(r["time"]), float(r["meat_c"]), float(r["ambient_c"])])
 
 

@@ -11,7 +11,7 @@ const table = f => { const [h, ...rows] = fs.readFileSync(f, "utf8").trim().spli
 function* cooks() {
   if (from === "made-up") for (let i = +a; i < +b; i++) { const c = cook(i); yield { name: "" + i, group: "" + i, kind: c.kind, target: c.goal, points: c.points, made: true }; }
   else for (const r of table(path.join(from, "index.csv"))) {
-    if (r.quality === "poor" || r.url?.includes("thingspeak")) continue;    // their site asks scripts to stay away
+    if (r.quality === "poor" || r.url?.includes("thingspeak")) continue;    // recordings that are left out on purpose
     let points = table(path.join(from, r.name + ".csv")).filter(p => p.core_c !== "").map(p => [+p.minutes, +p.core_c]);
     if (+r.off_heat_min > 0) points = points.filter(p => p[0] <= +r.off_heat_min);
     yield { name: r.name, group: r.cook_id || r.name, kind: KINDS.indexOf(r.kind), target: +r.typical_target_c, points };

@@ -36,35 +36,6 @@ google-services.json
 # Android Profiling
 *.hprof
 
-# iPhone, from the Swift template in the same place
-
-# Xcode user settings
-xcuserdata/
-
-# Obj-C/Swift specific
-*.hmap
-
-# App packaging
-*.ipa
-*.dSYM.zip
-*.dSYM
-
-# Playgrounds
-timeline.xctimeline
-playground.xcworkspace
-
-# Swift Package Manager
-.build/
-
-# Carthage
-Carthage/Build/
-
-# fastlane
-fastlane/report.xml
-fastlane/Preview.html
-fastlane/screenshots/**/*.png
-fastlane/test_output
-
 # This project
 
 # Signing secrets

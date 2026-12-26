@@ -125,6 +125,24 @@ class CookTest {
         assertEquals(Radio.Linking, c.packets(lost, 20)); assertEquals(Radio.On, c.packets(reading, 1))
     }
 
+    private val neighbours = "06640101ffeeddccbbaa7805ec03"      // at 60°
+
+    @Test fun aTargetIsForOneThermometer() {
+        val c = cook(); c.packets(reading, 5); c.setGoal(60.0); now += 5_000
+        c.packets(neighbours, 5); assertFalse(c.state.value.alarm.ringing); assertEquals(6.0, c.state.value.latest!!.meat, 0.0)
+        c.packets(reading, 5); written()
+        val again = cook(); again.packets(neighbours, 40)       // also after a restart
+        assertFalse(again.state.value.alarm.reached)
+        again.packets(neighbours, 60); assertEquals(Why.Lost, again.state.value.alarm.why)       // it doesn't hide a lost signal
+        again.end(); again.packets(neighbours, 1); assertEquals(60.0, again.state.value.latest!!.meat, 0.0)
+    }
+
+    /** Such as a new one, or the other of two. */
+    @Test fun aTargetSetInAdvanceIsForTheThermometerThatComes() {
+        val c = cook(); c.packets(reading, 5); now += 7 * 3_600_000L; c.tick()
+        c.setGoal(70.0); c.packets(neighbours, 1); assertEquals(60.0, c.state.value.latest!!.meat, 0.0)
+    }
+
     @Test fun connectingDoesNotGoOnForever() {
         for (s in listOf(waking, linked, lost)) {
             val c = cook(); c.nothing(60)
@@ -231,7 +249,7 @@ class CookTest {
         assertEquals(5, cook().state.value.points.size)
     }
 
-    /** What the first versions left on the phone: every restart began a file named after the previous file's first reading. */
+    /** A cook can be spread over files, each named after the first reading of the one before it. */
     @Test fun aCookInManyFilesStaysWholeOverRestarts() {
         val a = now - 3_000_000
         write("$a.csv", "$a,-17.8,-17.8\n${a + 25_000},41.7,72.8\n${a + 900_000},45.0,74.0\n")

@@ -136,7 +136,7 @@ class MonitorService : Service() {
         }
     }
 
-    /** Android or the phone's battery saver can stop the app without a word. Unless this is pushed ahead in time, it starts it again. */
+    /** Android or the phone's battery saver can stop the app without a word. This starts it again, unless the app is there to put it off. */
     private fun returnIfStopped() = getSystemService(AlarmManager::class.java)
         .setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 2 * RESCAN_EVERY, resume())
 

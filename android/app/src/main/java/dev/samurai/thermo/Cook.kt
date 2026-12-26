@@ -62,7 +62,8 @@ class Cook(
 ) {
     private var points = files.loadCurrent(clock())
     private var latest = points.lastOrNull()
-    private var piece = ArrayList<Reading>()     // the points in the meat that is on now
+    private var probe: String? = null            // the thermometer that is from
+    private var piece = ArrayList<Reading>()     // the points in the meat that is cooking now
     private var old: List<Reading>? = null      // ... and in the meat the probe came out of, as it may go back into it
     private var odd = false         // the newest reading jumped
     private var radio = Radio.On
@@ -80,7 +81,7 @@ class Cook(
     init {
         val saved = store.load()
         // Without a recent cook there is no signal to lose. Otherwise give the scanner time to hear it again.
-        alarm = Alarm(if (points.isNotEmpty()) saved else if (saved.reached) Alarm.Saved() else saved.copy(watching = false, limits = saved.limits?.afresh(clock())), clock() + RESTART_GRACE)
+        alarm = Alarm(if (points.isNotEmpty()) saved else if (saved.reached) Alarm.Saved() else saved.copy(watching = false, limits = saved.limits?.afresh(clock()), probe = null), clock() + RESTART_GRACE)
         points.indices.forEach { noticeNewPiece(points.subList(0, it), points[it]) }
         _state = MutableStateFlow(CookState(clock()))
         state = _state.asStateFlow()
@@ -90,7 +91,9 @@ class Cook(
     /** A packet from the base. */
     fun onBroadcast(data: ByteArray) {
         val now = clock()
-        Broadcast.decode(data, now)?.let { return onReading(it) }
+        val from = Broadcast.probe(data)
+        if (!alarm.isFor(from)) return
+        Broadcast.decode(data, now)?.let { probe = from; alarm.follow(from); return onReading(it) }
         if (!Broadcast.noProbe(data)) return
         if (now - heardAt > HEARD || (linkBy == 0L && Broadcast.waking(data))) linkBy = now + LINKING
         heardAt = now; noProbe = true
@@ -146,6 +149,7 @@ class Cook(
         alarm.setGoal(value, clock())
         if (alarm.saved.goal == before) return
         if (alarm.saved.goal == null) { ready = null; forecastJob?.cancel() }
+        if (!state.value.alarm.stale) alarm.follow(probe)
         publish()
         refreshForecast(wait = 200)
     }
@@ -259,6 +263,7 @@ private class PrefsStore(private val prefs: SharedPreferences) : AlarmStore {
         over = if (prefs.contains("over")) prefs.getBoolean("over", false) else null,
         limits = prefs.getString("limits", null)?.let { runCatching { limits(it) }.getOrNull() },    // another version may have saved them otherwise
         told = Note.entries.filterTo(HashSet()) { it.name in prefs.getStringSet("told", emptySet())!! },
+        probe = prefs.getString("probe", null),
     )
 
     override fun save(value: Alarm.Saved) {
@@ -269,7 +274,7 @@ private class PrefsStore(private val prefs: SharedPreferences) : AlarmStore {
             .putBoolean("watching", value.watching).putLong("lostStopped", value.lostStopped)
             .putBoolean("cooked", value.cooked).apply { value.over?.let { putBoolean("over", it) } }
             .putString("limits", value.limits?.run { "$low $high $since $top $heat" })
-            .putStringSet("told", value.told.mapTo(HashSet()) { it.name }).apply()
+            .putStringSet("told", value.told.mapTo(HashSet()) { it.name }).putString("probe", value.probe).apply()
     }
 
     private fun limits(text: String) = text.split(" ").let { (low, high, since, top, heat) ->

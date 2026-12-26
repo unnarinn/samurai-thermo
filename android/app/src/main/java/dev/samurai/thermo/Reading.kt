@@ -29,7 +29,10 @@ object Broadcast {
     fun noProbe(data: ByteArray) = data.size == 14 && (raw(data, 10) == NONE || raw(data, 12) == NONE)
 
     /** The base just woke up, and doesn't know its probe yet. */
-    fun waking(data: ByteArray) = noProbe(data) && (4..9).all { data[it] == 0.toByte() }
+    fun waking(data: ByteArray) = noProbe(data) && probe(data) == null
+
+    /** Tells one thermometer from another. Null when the packet has no address. */
+    fun probe(data: ByteArray): String? = if (data.size != 14 || (4..9).all { data[it] == 0.toByte() }) null else data.copyOfRange(4, 10).toHexString()
 
     private const val NONE = -1
     private fun raw(data: ByteArray, at: Int) = (data[at].toInt() and 0xFF) or (data[at + 1].toInt() shl 8)

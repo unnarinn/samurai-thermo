@@ -70,7 +70,7 @@ class CookFiles(private val dir: File) {
         val c = line.split(",")
         if (c.size != 3) return null
         val r = Reading(c[0].toLongOrNull() ?: return null, c[1].toDoubleOrNull() ?: return null, c[2].toDoubleOrNull() ?: return null)
-        return r.takeUnless { it.meat == -17.8 && it.ambient == -17.8 }   // "no value", saved as a reading by the first version
+        return r.takeUnless { it.meat == -17.8 && it.ambient == -17.8 }   // both are what "no value" would be in °C
     }
 
     companion object {
@@ -78,7 +78,7 @@ class CookFiles(private val dir: File) {
         const val SHORT_GAP = 30 * 60_000L
         const val LONGEST_GAP = 6 * 3_600_000L
 
-        /** Not only the probe out of its base for a moment. */
+        /** False when the probe was only out of its base for a moment. */
         fun isCook(c: List<Reading>) = c.isNotEmpty() && c.last().time - c.first().time >= 10 * 60_000 && c.maxOf { it.meat } - c.minOf { it.meat } >= 10
 
         /** The phone can be out of range for a while, so a gap alone doesn't end a cook. Colder meat after it does. */

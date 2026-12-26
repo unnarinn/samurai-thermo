@@ -15,13 +15,13 @@ Compared with the Ninja app, it adds:
 ## What it does
 
 <p>
-  <img src="docs/cooking.png" width="30%" alt="A cook in progress: meat at 47.2°, target 60°, ready around 18:31">
+  <img src="docs/cooking.png" width="30%" alt="A cook in progress: meat at 47.2°, target 60°, ready around 21:02">
   <img src="docs/alarm.png" width="30%" alt="Target reached at 60.0°, with a big Stop alarm button">
   <img src="docs/dark.png" width="30%" alt="The same cook in dark mode">
 </p>
 
 - Shows the meat and ambient temperature.
-- Lets you pick the meat and how done you want it, instead of a temperature. The list can be changed.
+- Lets you pick the meat and how done you want it, instead of a temperature. The list can be changed. Its temperatures are what cooks aim for, not official food safety advice.
 - Rings when the meat reaches your target, or when the signal is lost.
 - Rings when the ambient temperature drops or climbs too far, if you set limits for it.
 - Any volume button mutes the alarm, also when the phone is locked.
@@ -48,6 +48,8 @@ On a Samsung phone, also add Samurai Thermo to Settings > Battery > Background u
 4. If you want to be warned about the oven, tap Ambient and set limits.
 5. When it rings, press a volume button or tap Stop alarm. The power button doesn't mute it.
 
+With two of these thermometers in range, set the target while the app shows the right one. Until you clear the target, it ignores the other.
+
 After the target, the app follows the meat while it rests, until the probe comes out. To stop earlier, tap × next to Target, or End cook in the notification or in the signal lost message. That also clears the graph. Past cooks shows when no target is set.
 
 In the settings (top right) you can change between °C and °F, and change what comes up under the target: the temperatures with their names and colors, and the categories and their order.
@@ -65,6 +67,8 @@ In the settings (top right) you can change between °C and °F, and change what 
     python -m venv .venv
     .venv/Scripts/pip install -r requirements.txt
     .venv/Scripts/python app.py
+
+On macOS and Linux it is `.venv/bin/` instead of `.venv/Scripts/`. With two thermometers in range, it follows the one it hears first.
 
 ## More
 
