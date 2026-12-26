@@ -20,7 +20,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-            // For installing directly on your own phone. A store release would need its own key.
+            // For installing directly on your own phone. release.yml signs it again with the key of the releases.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
