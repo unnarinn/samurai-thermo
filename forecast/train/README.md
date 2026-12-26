@@ -10,4 +10,4 @@ Needs Node, and Python with `numpy` and `torch`. It takes about two minutes on a
 
 `fit.py` prints how far off it is on recorded cooks it hasn't seen. `cases.js` updates the examples that the app's `ForecastTest` checks, so that the app and the web page keep giving the same answers.
 
-A folder with recorded cooks has one CSV per cook with `minutes,core_c`, and an `index.csv` with `name,kind,typical_target_c`. The kind is `slow`, `roast` or `fast`. The 187 used so far came from cooks that people shared on FireBoard and GitHub, from published charts and from two papers.
+A folder with recorded cooks has one CSV per cook with `minutes,core_c`, and an `index.csv` with `name,kind,typical_target_c`. The kind is `slow`, `roast` or `fast`. The 187 used so far came from cooks that people shared publicly, from published charts and from two papers. They are not in this repo, so the third and fourth line need recordings of your own.

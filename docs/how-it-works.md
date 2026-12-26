@@ -35,7 +35,7 @@ It starts after 3 minutes, but says "Too early to say" until the middle of the m
 
 It does not look at the ambient temperature. The sensor sits in the handle, against the meat, and reads far below the oven: 75° in an oven at 100° in one cook. Using it made the forecast worse on that cook and hardly better on others.
 
-[forecast/train](../forecast/train) has the code that trains it. The recorded cooks are not included, because most were shared without a licence.
+[forecast/train](../forecast/train) has the code that trains it. The recorded cooks are not included, because they belong to the people who shared them.
 
 ## Ambient limits
 

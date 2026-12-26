@@ -26,6 +26,7 @@ class Alarm(saved: Saved = Saved(), private val quietAfterRestart: Long = 0) {
         val over: Boolean? = null,          // still in the heat after that: true while ringing, false once stopped
         val limits: Limits? = null,
         val told: Set<Note> = emptySet(),
+        val probe: String? = null,          // the thermometer that the target is for
     ) {
         val finished get() = reached && stoppedAt > 0
     }
@@ -61,10 +62,15 @@ class Alarm(saved: Saved = Saved(), private val quietAfterRestart: Long = 0) {
             goal == null -> Saved()
             !saved.reached -> saved.copy(goal = goal)
             goal > saved.goal!! -> { carryOn(); saved.copy(goal = goal) }
-            else -> Saved(goal, limits = saved.limits)
+            else -> Saved(goal, limits = saved.limits, probe = saved.probe)
         }
         quietUntil = now + SETTLE   // what it passes while dragging doesn't count
     }
+
+    /** Until the target is gone, it is for this thermometer. A neighbour's meat may be that hot already. */
+    fun follow(probe: String?) { if (saved.goal != null && saved.probe == null) saved = saved.copy(probe = probe) }
+
+    fun isFor(probe: String?) = probe == null || saved.probe == null || probe == saved.probe
 
     /** The probe was pushed into another spot that isn't done yet. */
     fun carryOn() { saved = saved.copy(reached = false, stoppedAt = 0, over = null) }
@@ -74,7 +80,7 @@ class Alarm(saved: Saved = Saved(), private val quietAfterRestart: Long = 0) {
     /**
      * [limits] have been checked against the newest readings. [odd]: this reading jumped, so it isn't believed yet.
      * [wait]: how long the signal may be gone. A minute matters for a steak, but not in the middle of the night.
-     * [moved]: see the function with that name.
+     * [moved]: see moved() in Steps.kt.
      */
     fun check(latest: Reading?, now: Long, limits: Limits? = saved.limits, odd: Boolean = false, wait: Long = STALE, moved: Boolean? = false): Status {
         val silence = if (latest == null) Long.MAX_VALUE else now - latest.time
@@ -86,7 +92,7 @@ class Alarm(saved: Saved = Saved(), private val quietAfterRestart: Long = 0) {
             val near = saved.cooked && !stale && latest.meat > goal - 20
             under = cool && near && moved == true
             val out = if (stale) saved.cooked && silence > REST_GAP else cool && !(near && moved != false)
-            if (saved.finished && out) saved = if (saved.cooked) Saved() else Saved(goal)
+            if (saved.finished && out) saved = if (saved.cooked) Saved() else Saved(goal, probe = saved.probe)
             else if (!stale) saved = saved.copy(
                 watching = true, lostStopped = 0, cooked = saved.cooked || (!saved.reached && !hit(latest.meat, goal) && now > quietUntil),
                 reached = saved.reached || (hit(latest.meat, goal) && now > quietUntil && !odd),
@@ -122,7 +128,7 @@ class Alarm(saved: Saved = Saved(), private val quietAfterRestart: Long = 0) {
     fun newPiece(now: Long) { saved = saved.copy(limits = saved.limits?.afresh(now)) }
 
     /** The cook is long over, so there is no signal left to lose. */
-    fun forgetSignal() { saved = saved.copy(watching = false, lostStopped = 0) }
+    fun forgetSignal() { saved = saved.copy(watching = false, lostStopped = 0, probe = null) }
 
     /** Stops [why], which is what the user saw. If something else has started since, that goes on ringing. */
     fun stop(now: Long, why: Why? = shown) {
