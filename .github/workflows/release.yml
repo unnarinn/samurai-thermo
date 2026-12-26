@@ -1,6 +1,6 @@
 name: Release
 
-# A tag such as v1.1 makes a draft release with the signed app. It is public once someone presses Publish on GitHub.
+# A tag such as v0.2 makes a draft release with the signed app. It is public once someone presses Publish on GitHub.
 on:
   push:
     tags: [v*]
