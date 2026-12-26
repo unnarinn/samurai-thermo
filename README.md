@@ -5,6 +5,7 @@ A simple Android app for the Ninja ProChef WP100 meat thermometer.
 Compared with the Ninja app, it adds:
 
 - Muting the alarm with the volume buttons.
+- Limits for the ambient temperature, with an alarm.
 - Temperature history.
 - Temperatures with a decimal, like 47.2°.
 - How fast the meat is heating, in degrees per hour.
