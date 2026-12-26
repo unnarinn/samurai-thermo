@@ -20,12 +20,14 @@ Compared with the Ninja app, it adds:
 </p>
 
 - Shows the meat and ambient temperature.
+- Lets you pick the meat and how done you want it, instead of a temperature. The list can be changed.
 - Rings when the meat reaches your target, or when the signal is lost.
 - Rings when the ambient temperature drops or climbs too far, if you set limits for it.
 - Any volume button mutes the alarm, also when the phone is locked.
 - Shows the temperature history of the whole cook as a graph, and keeps past cooks. The computer version also has a table.
 - Estimates when the food will be ready, also in slow cooks where the meat stops warming for hours.
 - Tells you when a large cut has stopped warming, which is when wrapping it helps, and when the meat has rested.
+- Shows °C or °F.
 - Works with the app closed, and without internet.
 
 ## Install
@@ -49,6 +51,12 @@ After the target, the app follows the meat while it rests, until the probe comes
 
 In the settings (top right) you can change between °C and °F, and change what comes up under the target: the temperatures with their names and colors, and the categories and their order.
 
+<p>
+  <img src="docs/pick.png" width="30%" alt="The target held: beef is picked, with its temperatures below from rare 50° to brisket 93°">
+  <img src="docs/settings.png" width="30%" alt="The settings: °C or °F, and the list of meats">
+  <img src="docs/edit.png" width="30%" alt="Changing the beef category: its name, icon and temperatures">
+</p>
+
 ## On a computer
 
 `app.py` saves the readings to `data/readings.csv` and shows them live at http://localhost:8765, as a graph and a table. The alarm on that page only sounds while its tab is open, and it has no ambient limits or past cooks.
@@ -62,3 +70,7 @@ In the settings (top right) you can change between °C and °F, and change what 
 The app only listens to what the thermometer already broadcasts over Bluetooth. It never connects to it or changes anything on it. The format, and how the forecast works, are in [docs/how-it-works.md](docs/how-it-works.md).
 
 Run the tests with `./gradlew :app:testDebugUnitTest` in `android/`.
+
+---
+
+Co-authored by Claude. Not made by or connected to Ninja.
