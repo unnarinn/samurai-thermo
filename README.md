@@ -76,6 +76,10 @@ The app only listens to what the thermometer already broadcasts over Bluetooth. 
 
 Run the tests with `./gradlew :app:testDebugUnitTest` in `android/`.
 
+## Licence
+
+[MIT](LICENSE). The font and some of the icons keep their own licences: [Albert Sans](android/AlbertSans-license.txt), [Lucide](android/app/src/main/resources/licenses/Lucide.txt) and [Material Design Icons](android/app/src/main/resources/licenses/MaterialDesignIcons.txt).
+
 ---
 
 Co-authored by Claude. Not made by or connected to Ninja.
