@@ -78,7 +78,7 @@ Run the tests with `./gradlew :app:testDebugUnitTest` in `android/`.
 
 ## Licence
 
-[MIT](LICENSE). The font and some of the icons keep their own licences: [Albert Sans](android/AlbertSans-license.txt), [Lucide](android/app/src/main/resources/licenses/Lucide.txt) and [Material Design Icons](android/app/src/main/resources/licenses/MaterialDesignIcons.txt).
+[GPLv3](LICENSE), © 2026 unnarinn. The font and some of the icons keep their own licences: [Albert Sans](android/AlbertSans-license.txt), [Lucide](android/app/src/main/resources/licenses/Lucide.txt) and [Material Design Icons](android/app/src/main/resources/licenses/MaterialDesignIcons.txt).
 
 ---
 
